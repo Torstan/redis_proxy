@@ -45,7 +45,6 @@ bool ClientSession::submitBatch(BufferChain bytes, uint32_t command_count) {
 }
 
 void ClientSession::readerLoop() {
-  co::co_enable_hook_sys();
   while (state_ == State::kOpen) {
     std::size_t parsed = 0;
     std::size_t consumed = 0;
@@ -86,8 +85,7 @@ void ClientSession::readerLoop() {
       if (state_ != State::kOpen) break;
       std::string encoded;
       redis::PackError(error, &encoded);
-      client_out_.push_back(MakeBufferChain(pool_, encoded));
-      output_signal_.notify();
+      if (!enqueueOutput(MakeBufferChain(pool_, encoded))) break;
       continue;
     }
     if (ps == ParseStatus::kOk && client_in_.readableBytes() != 0) {
@@ -109,15 +107,14 @@ void ClientSession::readerLoop() {
 }
 
 void ClientSession::writerLoop() {
-  co::co_enable_hook_sys();
   while (state_ != State::kAborted) {
     if (client_out_.empty()) {
       if (state_ == State::kDraining && pending_replies_ == 0) {
         if (final_error_.empty()) break;
         std::string encoded;
         redis::PackError(final_error_, &encoded);
-        client_out_.push_back(MakeBufferChain(pool_, encoded));
         final_error_.clear();
+        if (!enqueueOutput(MakeBufferChain(pool_, encoded))) break;
       } else {
         output_signal_.wait();
         continue;
@@ -130,11 +127,27 @@ void ClientSession::writerLoop() {
       reply.appendChain(std::move(client_out_.front()));
       client_out_.pop_front();
     }
+    const std::size_t batch_bytes = reply.size();
     if (!socket_.writeAll(reply, config_.write_timeout_ms).ok()) {
       abort();
       break;
     }
+    if (state_ == State::kAborted) break;
+    client_out_bytes_ -= batch_bytes;
   }
+}
+
+bool ClientSession::enqueueOutput(BufferChain bytes) {
+  if (state_ == State::kAborted) return false;
+  if (bytes.size() > config_.max_client_output_bytes ||
+      client_out_bytes_ > config_.max_client_output_bytes - bytes.size()) {
+    abort();
+    return false;
+  }
+  client_out_bytes_ += bytes.size();
+  client_out_.push_back(std::move(bytes));
+  output_signal_.notify();
+  return true;
 }
 
 void ClientSession::onBackendReply(BufferChain reply) {
@@ -143,8 +156,7 @@ void ClientSession::onBackendReply(BufferChain reply) {
     current_backend_ = nullptr;
     reply_signal_.notify();
   }
-  client_out_.push_back(std::move(reply));
-  output_signal_.notify();
+  enqueueOutput(std::move(reply));
 }
 
 void ClientSession::onBackendFailure(const Status&) { abort(); }
@@ -164,6 +176,7 @@ void ClientSession::abort() {
   current_backend_ = nullptr;
   pending_replies_ = 0;
   client_out_.clear();
+  client_out_bytes_ = 0;
   socket_.shutdown();
   output_signal_.notify();
   reply_signal_.notify();

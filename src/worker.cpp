@@ -26,6 +26,8 @@ void Worker::join() {
   }
 }
 
+bool Worker::valid() const { return fd_notifier_.valid(); }
+
 int Worker::id() const { return id_; }
 
 void Worker::dispatchFd(int fd) {
@@ -68,10 +70,9 @@ void Worker::reapSessions() {
 }
 
 void Worker::run() {
-  co::co_enable_hook_sys();
+  if (!fd_notifier_.valid()) return;
   backend_pool_->start();
   co::schedule(co::make_task([this]() {
-    co::co_enable_hook_sys();
     while (true) {
       reapFds();
       reapSessions();

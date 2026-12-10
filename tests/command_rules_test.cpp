@@ -168,9 +168,16 @@ int main() {
   // Hash
   RP_REQUIRE(rules.validate("HINCRBYFLOAT", 4).ok());
   RP_REQUIRE(rules.validate("HRANDFIELD", 2).ok());
+  RP_REQUIRE(rules.validate("HRANDFIELD", 4).ok());
+  RP_REQUIRE(!rules.validate("HRANDFIELD", 5).ok());
   // Sorted Set
   RP_REQUIRE(rules.validate("ZRANGEBYSCORE", 4).ok());
   RP_REQUIRE(rules.validate("ZINTERSTORE", 3).ok());
+  RP_REQUIRE(rules.validate("ZRANDMEMBER", 4).ok());
+  RP_REQUIRE(!rules.validate("ZRANDMEMBER", 5).ok());
+  // Variadic command argc above uint16_t max (within Config::max_array_elements)
+  RP_REQUIRE(rules.validate("MGET", 70000).ok());
+  RP_REQUIRE(rules.validate("DEL", 70000).ok());
   // Generic
   RP_REQUIRE(rules.validate("RENAMENX", 3).ok());
   RP_REQUIRE(rules.validate("TOUCH", 2).ok());

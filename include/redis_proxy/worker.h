@@ -23,6 +23,7 @@ public:
   void start();
   void join();
   void dispatchFd(int fd);
+  bool valid() const;
   int id() const;
 
 private:

@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>redis_proxy · 中文架构图</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f2f6fa; --surface: #fff; --ink: #101e2d; --muted: #4d6074;
+      --line: #cdd9e4; --stroke: #708399; --grid: #e5edf4;
+      --accent: #974500; --tint: #fff4e6; --link: #145f99;
+      --sans: "IBM Plex Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0d1520; --surface: #132031; --ink: #e3ecf5; --muted: #a4b5c8;
+        --line: #32415a; --stroke: #8397ae; --grid: #1a2b3e;
+        --accent: #ffb547; --tint: #332a20; --link: #8ac7f5; }
+    }
+    * { box-sizing: border-box; }
+    html { font-size: 17px; scroll-padding-top: 4.5rem; }
+    body { margin: 0; color: var(--ink); background: var(--bg); font: 1rem/1.65 var(--sans); }
+    a { color: var(--link); text-underline-offset: .2em; }
+    a:hover { text-decoration: underline; }
+    :focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+    code, .mono { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+    .wrap { width: min(100% - 3rem, 65rem); margin-inline: auto; }
+    .mast { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; z-index: 2; top: 0; }
+    .mast .wrap, nav { display: flex; align-items: center; gap: 1.5rem; }
+    .mast .wrap { justify-content: space-between; }
+    .brand { color: var(--ink); font: 600 1rem var(--mono); text-decoration: none; white-space: nowrap; }
+    nav { overflow-x: auto; padding: .3rem; }
+    nav a { font-size: .875rem; white-space: nowrap; padding: .5rem 0; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
+    nav a[aria-current] { color: var(--accent); border-color: currentColor; }
+    h1, h2, h3 { line-height: 1.25; margin: 0; text-wrap: balance; }
+    h1 { font-size: clamp(2.25rem, 4vw, 3.5rem); letter-spacing: -.04em; }
+    h2 { font-size: 1.625rem; letter-spacing: -.02em; }
+    h3 { font-size: 1rem; }
+    p, figure { margin: 0; }
+    header { padding: 2rem 0 1rem; }
+    header p, .intro { color: var(--muted); max-width: 54rem; margin: .5rem 0 0; }
+    .section { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1.5rem; }
+    figure { margin-top: 1rem; }
+    #overview figure { margin-top: 0; }
+    .stage { border: 1px solid var(--line); border-radius: 4px; overflow-x: auto; background-color: var(--surface);
+      background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+      background-size: 24px 24px; }
+    .plate { padding: .5rem; }
+    svg.drawing { display: block; width: 100%; min-width: 52rem; height: auto; }
+    svg text { font-family: var(--sans); fill: var(--ink); }
+    svg .title { font: 600 19px var(--mono), var(--sans); }
+    svg .sub, svg .label { font-size: 15px; fill: var(--muted); }
+    svg .label { paint-order: stroke; stroke: var(--surface); stroke-width: 5; stroke-linejoin: round; }
+    svg .shape { fill: var(--surface); stroke: var(--stroke); stroke-width: 1.5; }
+    svg .focus-box { fill: var(--tint); stroke: var(--accent); stroke-width: 2; }
+    svg .aside-box { stroke-dasharray: 6 4; }
+    svg .edge { fill: none; stroke: var(--muted); stroke-width: 1.6; marker-end: url(#arrow); }
+    svg .return { fill: none; stroke: var(--accent); stroke-width: 2; marker-end: url(#arrow-ret); }
+    svg .branch { stroke-dasharray: 6 4; }
+    svg .lifeline { stroke: var(--stroke); stroke-width: 1; stroke-dasharray: 2 5; }
+    svg a { cursor: pointer; text-decoration: none; }
+    svg a:hover .shape, svg a:focus .shape { stroke: var(--link); stroke-width: 3; }
+    .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+    figcaption { margin: .5rem 0 0; color: var(--muted); font-size: .875rem; }
+    .fignum { font: 600 .8rem var(--mono), var(--sans); color: var(--accent); margin-right: .7rem; }
+    .legend { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: center; margin: 0 0 .5rem; color: var(--muted); font-size: .8rem; }
+    .legend span { display: inline-flex; gap: .5rem; align-items: center; }
+    .legend i { width: 1.5rem; border-top: 2px solid var(--muted); }
+    .legend .back { border-color: var(--accent); }
+    .legend .conditional { border-top-style: dashed; }
+    .links { margin-top: .75rem; display: flex; gap: .45rem 1rem; flex-wrap: wrap; font-size: .875rem; }
+    .flow { list-style: none; display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: .75rem; align-items: center; margin: 0; padding: 1.5rem; min-width: 46rem; }
+    .box { min-width: 0; padding: 1rem; background: var(--surface); border: 1px solid var(--stroke); border-radius: 4px; }
+    .box strong, .box span { display: block; }
+    .box strong { line-height: 1.35; }
+    .box span { margin-top: .4rem; color: var(--muted); font-size: .875rem; }
+    .hop { text-align: center; font-size: .75rem; color: var(--muted); }
+    .hop b { display: block; color: var(--accent); font: 1.25rem/1 var(--mono); }
+    .notes { margin-top: 1rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.5rem; }
+    .notes > div { border-top: 1px solid var(--line); padding-top: .75rem; }
+    .notes p { margin-top: .35rem; font-size: .9rem; color: var(--muted); }
+    .track { padding: 1.5rem; min-width: 43rem; }
+    .track-row { display: grid; grid-template-columns: 10rem 12rem minmax(0, 1fr); gap: 1rem; align-items: center; padding: .75rem 0; }
+    .track-row + .track-row { border-top: 1px solid var(--line); }
+    .track-row strong { font: 600 .875rem var(--mono), var(--sans); }
+    .slots { display: flex; gap: .25rem; }
+    .slot { min-width: 3.2rem; padding: .2rem .5rem; text-align: center; background: var(--surface); border: 1px solid var(--stroke); font: .875rem/1.5 var(--mono); }
+    .slot.empty { border-style: dashed; color: var(--muted); }
+    .slot.live { border-color: var(--accent); background: var(--tint); }
+    .track-row p { color: var(--muted); font-size: .875rem; }
+    footer { margin: 3rem 0 2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+    @media print {
+      :root { --bg: white; --surface: white; --ink: #101e2d; --muted: #36485a; --line: #aab3bc; --stroke: #657585; --grid: #fff; --accent: #793700; --tint: #fff4e6; --link: #164668; }
+      html { font-size: 12px; } .mast { position: static; } nav { display: none; } .wrap { width: 100%; }
+      .stage { overflow: visible; } svg.drawing, .flow, .track { min-width: 0; }
+      figure, .notes { break-inside: avoid; } h2, .intro { break-after: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 10 5 0 10Z" fill="var(--muted)"/></marker>
+      <marker id="arrow-ret" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 10 5 0 10Z" fill="var(--accent)"/></marker>
+    </defs>
+  </svg>
+  <div class="mast">
+    <div class="wrap">
+      <a class="brand" href="#overview">redis_proxy</a>
+      <nav aria-label="架构图目录">
+        <a href="#overview" aria-current="location">总图</a><a href="#accept">接入与调度</a>
+        <a href="#session">会话与校验</a><a href="#backend">连接与回复</a><a href="#buffers">协议与缓冲区</a><a href="#benchmark">压测客户端</a>
+      </nav>
+    </div>
+  </div>
+  <main class="wrap">
+    <section id="overview" aria-labelledby="overview-title">
+      <header>
+        <h1 id="overview-title">Redis 代理架构</h1>
+        <p>客户端通过 RESP2 流水线读写同一个 Redis 实例。代理为每条客户端连接分配一个 Worker，校验命令，并按该连接的请求顺序回写结果。</p>
+        <p><a href="#benchmark">固定速率压测客户端</a>可作为总图中的客户端，也可直接连接 Redis，分别测量两条路径。</p>
+      </header>
+      <figure>
+        <div class="legend" aria-label="总图图例"><span><i></i>连接交接与请求</span><span><i class="back"></i>回复</span><span><i class="conditional"></i>条件分支与后台恢复</span></div>
+        <div class="stage plate">
+          <svg class="drawing" viewBox="0 0 1040 488" role="group" aria-labelledby="map-title map-desc">
+            <title id="map-title">从客户端到 Redis 的请求与回复</title>
+            <desc id="map-desc">接入线程按连接分配 Worker。建立会话后，命令直达会话，再经工作线程的后端池发送到 Redis。右侧为本地拒绝和后台重连分支。模块节点可跳转到详图。</desc>
+            <path class="edge" d="M365 38H150V89"/><text class="label" x="177" y="29">建立 IPv4 TCP 连接</text>
+            <path class="edge" d="M150 145V191"/><text class="label" x="164" y="172">轮询移交 fd</text>
+            <path class="edge" d="M278 220H365"/><text class="label" x="304" y="209">创建</text>
+            <path class="edge" d="M400 66V186"/><text class="label" x="411" y="117">发送命令帧</text>
+            <path class="return" d="M574 186V66"/><text class="label" x="586" y="117">按序回写</text>
+            <path class="edge" d="M400 252V298"/><text class="label" x="411" y="280">提交批次</text>
+            <path class="return" d="M574 298V252"/><text class="label" x="586" y="280">逐帧交给会话</text>
+            <path class="edge" d="M400 366V423"/><text class="label" x="411" y="399">写命令</text>
+            <path class="return" d="M574 423V366"/><text class="label" x="586" y="399">读回复</text>
+            <path class="edge branch" d="M624 203H766"/><text class="label" x="652" y="194">规则拒绝</text>
+            <path class="return branch" d="M766 244H624"/><text class="label" x="652" y="235">错误入队</text>
+            <path class="edge branch" d="M624 322H766"/><text class="label" x="639" y="312">连接故障</text>
+            <path class="edge branch" d="M766 358H624"/><text class="label" x="639" y="349">重连后可选</text>
+            <g><rect class="shape" x="365" y="10" width="259" height="56" rx="4"/>
+              <text x="383" y="34" class="title">RESP2 客户端</text><text x="383" y="55" class="sub">同一 TCP 连接可连续发送命令</text></g>
+            <a href="#accept" aria-label="ProxyServer 接入详图"><rect class="shape" x="22" y="89" width="256" height="56" rx="4"/>
+              <text x="39" y="114" class="title">ProxyServer</text><text x="39" y="135" class="sub">主线程 · 监听并接收连接</text></a>
+            <a href="#accept" aria-label="Worker 调度详图"><rect class="shape" x="22" y="191" width="256" height="58" rx="4"/>
+              <text x="39" y="216" class="title">Worker</text><text x="39" y="238" class="sub">工作线程 · 管理会话和本地后端池</text></a>
+            <a href="#session" aria-label="ClientSession 会话详图"><rect class="shape focus-box" x="365" y="186" width="259" height="66" rx="4"/>
+              <text x="383" y="214" class="title">ClientSession</text><text x="383" y="238" class="sub">解析、白名单校验、排队回写</text></a>
+            <a href="#session" aria-label="本地拒绝与顺序详图"><rect class="shape aside-box" x="766" y="184" width="253" height="69" rx="4"/>
+              <text x="782" y="211" class="title">本地拒绝</text><text x="782" y="236" class="sub">等前序回复入队，随后继续解析</text></a>
+            <a href="#backend" aria-label="BackendPool 和 BackendChannel 详图"><rect class="shape" x="365" y="298" width="259" height="68" rx="4"/>
+              <text x="383" y="325" class="title">BackendPool</text><text x="383" y="350" class="sub">BackendChannel 按序分发回复</text></a>
+            <a href="#reconnect" aria-label="后端断连与重连详图"><rect class="shape aside-box" x="766" y="293" width="253" height="86" rx="4"/>
+              <text x="782" y="319" class="title">通道后台重连</text><text x="782" y="343" class="sub">本通道有未完成批次的会话中止</text><text x="782" y="365" class="sub">新请求遇到无可用通道也会中止</text></a>
+            <g><path class="shape" d="M365 433C365 420 624 420 624 433V466C624 480 365 480 365 466Z"/>
+              <path fill="none" stroke="var(--stroke)" d="M365 433C365 445 624 445 624 433"/>
+              <text x="494" y="464" text-anchor="middle" class="title">Redis · 键值数据</text></g>
+          </svg>
+        </div>
+        <figcaption><span class="fignum">图 1</span>连接分配只发生一次。放行的命令依赖 Redis 返回结果，通道重连只服务后续提交，故障批次不会自动重放。</figcaption>
+      </figure>
+    </section>
+
+    <section class="section" id="accept" aria-labelledby="accept-title">
+      <h2 id="accept-title">接入与调度</h2>
+      <p class="intro">启动时，<code>main</code> 按参数出现的顺序应用配置文件和命令行选项。校验成功后，<code>ProxyServer::run</code> 创建监听套接字，启动 Worker，并在主线程接收新连接。</p>
+      <figure>
+        <div class="stage">
+          <div class="flow">
+            <div class="box"><strong>主线程 · acceptLoop</strong><span>接收客户端 fd，设置非阻塞和 TCP_NODELAY，选取下一个 Worker。</span></div>
+            <div class="hop">dispatchFd<b aria-hidden="true">→</b></div>
+            <div class="box"><strong>跨线程 fd 队列</strong><span>锁保护 pending_fds_。入队后通过 FdNotifier 唤醒目标线程。</span></div>
+            <div class="hop">reapFds<b aria-hidden="true">→</b></div>
+            <div class="box"><strong>Worker · libco 事件循环</strong><span>取出 fd，创建 ClientSession，为此连接调度读、写两个协程。</span></div>
+          </div>
+        </div>
+        <figcaption><span class="fignum">图 2</span>线程间交接的是新连接的 fd。会话、缓冲块和后端通道的回调随后都在目标 Worker 上运行。</figcaption>
+      </figure>
+      <div class="notes">
+        <div><h3>每个 Worker 持有的状态</h3><p>会话集合、一个 32 KiB 块大小的 BlockPool（默认最多缓存 256 个空闲块），以及通往同一 Redis 地址的 BackendPool。各 Worker 共用服务启动时创建的命令规则表。</p></div>
+        <div><h3>会话回收</h3><p>读写协程均退出后，会话解除通道关联、关闭客户端 fd，并将自身加入 Worker 的完成队列。通知唤醒 Worker 后，由它移除并销毁会话。</p></div>
+        <div><h3>启动依赖</h3><p>代理成功监听即可接收客户端。后端通道在 Worker 内异步建连，接入成功时 Redis 连接可能仍未就绪。</p></div>
+      </div>
+      <div class="links"><a href="src/main.cpp">程序入口</a><a href="src/config.cpp">配置加载与校验</a><a href="src/proxy_server.cpp">ProxyServer</a><a href="src/worker.cpp">Worker</a><a href="README.md#配置">配置契约</a></div>
+    </section>
+
+    <section class="section" id="session" aria-labelledby="session-title">
+      <h2 id="session-title">会话如何保持流水线顺序</h2>
+      <p class="intro">读协程用 <code>peekFrame</code> 识别完整命令，按命令名与参数数量校验，把连续通过的帧合成一批。写协程从同一个输出队列取 Redis 回复和本地错误，按入队顺序回写。</p>
+      <figure>
+        <div class="stage plate">
+          <svg class="drawing" viewBox="0 0 1040 310" role="img" aria-labelledby="seq-title seq-desc">
+            <title id="seq-title">流水线 PING、AUTH、PING 的一种执行时序</title>
+            <desc id="seq-desc">会话将首条 PING 转发。AUTH 被本地拒绝，读协程等待首条 PONG 进入输出队列，然后排入错误并处理末条 PING。客户端依次收到 PONG、错误、PONG。</desc>
+            <path class="lifeline" d="M112 48V287M478 48V287M892 48V287"/>
+            <g text-anchor="middle"><text x="112" y="32" class="title">客户端</text><text x="478" y="32" class="title">ClientSession</text><text x="892" y="32" class="title">后端通道 / Redis</text></g>
+            <path class="edge" d="M112 86H478"/><text x="140" y="76" class="label">发送 PING、AUTH、PING</text>
+            <path class="edge" d="M478 117H892"/><text x="500" y="107" class="label">提交前缀 PING</text>
+            <path class="edge branch" d="M478 127H436V167H478"/><text x="201" y="153" class="label">拒绝 AUTH，等前序回复</text>
+            <path class="return" d="M892 173H478"/><text x="624" y="163" class="label">首条 PONG 入队</text>
+            <text x="498" y="197" class="sub">会话将本地 -ERR 排在 PONG 之后</text>
+            <path class="edge" d="M478 230H892"/><text x="631" y="220" class="label">提交末条 PING</text>
+            <path class="return" d="M892 266H478"/><text x="626" y="256" class="label">末条 PONG 入队</text>
+            <path class="return" d="M478 286H112"/><text x="140" y="275" class="label">依序收到 PONG、-ERR、PONG</text>
+          </svg>
+        </div>
+        <figcaption><span class="fignum">图 3</span>本地错误排在先前的后端回复之后。示例标出客户端看到的顺序，写协程可以分多次发送这些回复。</figcaption>
+      </figure>
+      <div class="notes">
+        <div><h3>命令校验失败</h3><p>完整帧的命令未知、被禁用或参数个数越界时，只消费该帧。会话排入错误后继续读。参数个数含命令名，具体选项和数据语义由 Redis 校验。</p></div>
+        <div><h3>协议错误或客户端半关闭</h3><p>会话停止读入，等待已提交命令的回复并排空输出。坏帧、超限单帧或 EOF 时的残帧会在最后收到协议错误。完整帧后的正常 EOF 直接排空关闭。</p></div>
+        <div><h3>读写失败、无可用通道或输出超限</h3><p>会话直接中止，解除回复归属、清空待写队列并关闭双向 I/O。待回写数据超过 max_client_output_bytes 时同样中止慢读会话，避免无界内存堆积。</p></div>
+      </div>
+      <div class="links"><a href="src/client_session.cpp">ClientSession 读写与关闭</a><a href="src/command_rules.cpp">CommandRules::Default / validate</a><a href="tests/client_session_test.cpp">顺序与失败用例</a><a href="tests/command_rules_test.cpp">白名单用例</a></div>
+    </section>
+
+    <section class="section" id="backend" aria-labelledby="backend-title">
+      <h2 id="backend-title">共享后端连接如何分发回复</h2>
+      <p class="intro">每个 Worker 的 <code>BackendPool::submit</code> 接收会话、原始帧切片和命令数。会话仍有待收回复时沿用原通道。收齐后，下次提交从 1–4 条通道中选取健康且未完成命令数最少的一条。</p>
+      <figure>
+        <div class="stage">
+          <div class="track" role="group" aria-label="共享通道的发送队列、回复位置和脱离后的回复分发示例">
+            <div class="track-row"><strong>write_queue_</strong><div class="slots"><span class="slot">A ×2</span><span class="slot live">B ×1</span></div><p>会话 A 提交两条，B 随后提交一条。每批带有归属、请求字节和命令数。</p></div>
+            <div class="track-row"><strong>pending_queue_</strong><div class="slots"><span class="slot">A ×2</span><span class="slot live">B ×1</span></div><p>一次 writev 可写入 A、B 两批。写协程让出前登记已触及的批次。若只写到 A 的中途，继续写完 A，B 仍可撤回。</p></div>
+            <div class="track-row"><strong>A 中止并解除关联</strong><div class="slots"><span class="slot empty">∅ ×2</span><span class="slot live">B ×1</span></div><p>已开始批次保留回复位置，清除 A 的指针。仍在发送队列里属于 A 的批次可直接移除。</p></div>
+            <div class="track-row"><strong>dispatchReply</strong><div class="slots"><span class="slot empty">∅</span><span class="slot empty">∅</span><span class="slot live">B</span></div><p>读协程逐帧消费队首位置。前两帧被丢弃，第三帧通过 onBackendReply 进入 B 的输出队列。</p></div>
+          </div>
+        </div>
+        <figcaption><span class="fignum">图 4</span>Redis 按该 TCP 连接上的命令顺序回复。即使原会话已经退出，也要消费它的回复位置，才能把后续回复交给正确的客户端。</figcaption>
+      </figure>
+      <div class="notes">
+        <div><h3>选路所用的计数</h3><p>每条通道的未完成数包括等待写入和已经开始写、仍待回复的命令。会话的最后一帧后端回复到达时就解除绑定，此时客户端套接字可能仍在回写。</p></div>
+        <div id="reconnect"><h3>故障与重连</h3><p>Redis 读写失败、坏回复或多余回复会关闭该通道并清空两队列。每个受影响的会话收到一次失败通知。读写循环退出后，通道关闭 fd、清掉残帧，等待约 100 ms 再尝试连接。</p></div>
+        <div><h3>重连期间的请求</h3><p>其他健康通道可继续接受未绑定的会话。提交失败会立即中止当前会话。重连成功只接收新批次，断线前发出的写命令可能已在 Redis 执行。</p></div>
+      </div>
+      <div class="links"><a href="src/backend_pool.cpp">BackendPool::select</a><a href="src/backend_channel.cpp">BackendChannel 队列与连接循环</a><a href="DECISIONS.md#d008-合并同一后端通道中已排队的写入">合写与短写决策</a><a href="include/redis_proxy/backend_channel.h">ReplySink 与线程归属</a><a href="tests/backend_channel_test.cpp">脱离与重连用例</a><a href="tests/backend_pool_test.cpp">选路用例</a></div>
+    </section>
+
+    <section class="section" id="buffers" aria-labelledby="buffers-title">
+      <h2 id="buffers-title">协议解析与缓冲区归属</h2>
+      <p class="intro">会话和通道都从所属 Worker 的块池取内存。<code>RespParser</code> 在输入缓冲区上识别帧边界，转发时由切片保留原始字节，最后一个引用释放后才回收块。</p>
+      <figure>
+        <div class="stage">
+          <div class="flow">
+            <div class="box"><strong>CoSocket → IoBuffer</strong><span>readSome 把字节读入可写块。半帧留在缓冲区，后续读取继续补齐。</span></div>
+            <div class="hop">readableView<b aria-hidden="true">→</b></div>
+            <div class="box"><strong>RespParser → UnpackOne</strong><span>单块提供连续视图，跨块时增量线性化并在清空后释放超大临时缓冲。请求要求非空数组，且元素均为 bulk string。</span></div>
+            <div class="hop">slicePrefix<b aria-hidden="true">→</b></div>
+            <div class="box"><strong>BufferChain → CoSocket</strong><span>从输入移走已消费前缀，以引用计数切片交给队列。writeAll 用 writev 写出并处理部分写入。</span></div>
+          </div>
+        </div>
+        <figcaption><span class="fignum">图 5</span>请求侧提取命令名和参数数量，回复侧按完整 RESP 帧切分，两侧都使用原始帧字节转发。</figcaption>
+      </figure>
+      <div class="notes">
+        <div><h3>解析上限与调度</h3><p>两侧解析器均限制 bulk 长度、数组元素数和嵌套深度，大数组解析完成后收缩临时槽位。请求侧另有单帧大小限制。每轮解析预算用尽且已有剩余字节时，会话让出调度，再继续处理缓冲区。</p></div>
+        <div><h3>套接字等待与协程通知</h3><p>CoSocket 在非阻塞 I/O 需要等待时使用 libco 的 co_poll。CoroutineSignal 唤醒等输出、等前序回复或等写批次的协程。配置的超时作用于相应套接字等待。</p></div>
+        <div><h3>依赖边界</h3><p>cpp_util 的 conn_util 提供端点、套接字工具与 FdNotifier，redis 库提供 RESP 编解码。libco 调度协程。jemalloc 是构建时可选的内存分配器。</p></div>
+      </div>
+      <div class="links"><a href="src/resp_parser.cpp">RESP 解析与限制</a><a href="src/buffer.cpp">块与切片</a><a href="src/co_socket.cpp">CoSocket</a><a href="src/coroutine_signal.cpp">CoroutineSignal</a><a href="tests/resp_parser_test.cpp">解析边界用例</a><a href="CMakeLists.txt">构建依赖</a></div>
+    </section>
+    <section class="section" id="benchmark" aria-labelledby="benchmark-title">
+      <h2 id="benchmark-title">固定速率压测客户端</h2>
+      <p class="intro">操作者指定地址、命令和总 QPS。工具每秒报告发送、完成、失败、跳过与在途数量，并计算每条已发请求的时延。</p>
+      <figure><div class="stage"><div class="flow">
+        <div class="box"><strong>共享原子令牌桶</strong><span>全部连接就绪后按全局 QPS 计时，桶容量为 5 ms 的目标请求量，向上取整。一次原子更新结算过期和本批领取的份额。</span></div>
+        <div class="hop">按空闲容量领取<b aria-hidden="true">←</b></div>
+        <div class="box"><strong>I/O 工作线程</strong><span>macOS 用 kqueue 持续监听套接字，其他平台用 libco 等待就绪。空闲连接每批默认发一条命令。GET 均匀随机选键，SET 引用共享随机值切片。每条请求按 FIFO 计时，整批回复收齐后连接可再次发包。</span></div>
+        <div class="hop">RESP2<b aria-hidden="true">⇄</b></div>
+        <div class="box"><strong>代理或 Redis</strong><span>直接执行所选命令。SET 写入或覆盖并保留数据，GET 返回所选键的字符串或缺键的 nil。</span></div>
+      </div></div>
+      <figcaption>主线程管理开始、停止和排空，结算未领取的额度，合并各线程的同秒计数和时延直方图。SET 只为尚待发送的编号计入计划量。工作线程用套接字事件和下一枚令牌的到期时间安排收发。</figcaption></figure>
+      <div class="links"><a href="proxy-benchmark/main.cpp">运行阶段与输出</a><a href="proxy-benchmark/workload.cpp">键与值</a><a href="proxy-benchmark/worker.cpp">工作线程与事件等待</a><a href="proxy-benchmark/connection.cpp">连接收发</a><a href="proxy-benchmark/metrics.cpp">令牌桶与统计</a><a href="DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度">共享限速决策</a><a href="DECISIONS.md#d007-macos-压测线程持续监听套接字">事件监听决策</a><a href="README.md#固定-qps-压测">命令行契约</a></div>
+    </section>
+    <footer><div class="links"><a href="AGENTS.md">仓库开发约定</a><a href="README.md">运行、配置与验证契约</a><a href="tests/integration_proxy_test.cpp">真实 Redis 集成用例</a><a href="#overview">返回总图 ↑</a></div></footer>
+  </main>
+  <script>
+    const links = Array.from(document.querySelectorAll('nav a'));
+    const sections = links.map(link => document.querySelector(link.hash));
+    function updateNavigation() {
+      let current = 0;
+      sections.forEach((section, index) => {
+        if (section.getBoundingClientRect().top <= 100) current = index;
+      });
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
+        current = links.length - 1;
+      }
+      links.forEach((link, index) => {
+        if (index === current) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      });
+    }
+    window.addEventListener('scroll', updateNavigation, { passive: true });
+    window.addEventListener('resize', updateNavigation);
+    updateNavigation();
+  </script>
+</body>
+</html>

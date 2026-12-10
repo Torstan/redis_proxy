@@ -1,7 +1,8 @@
 #include "redis_proxy/config.h"
 
-#include <cstdlib>
+#include <charconv>
 #include <fstream>
+#include <netinet/in.h>
 #include <string>
 
 namespace redis_proxy {
@@ -17,22 +18,33 @@ std::string Trim(const std::string& s) {
 }
 
 bool ParseSize(const std::string& value, std::size_t* out) {
-  char* end = nullptr;
-  const unsigned long long parsed = std::strtoull(value.c_str(), &end, 10);
-  if (*end != '\0') {
+  if (value.empty()) {
     return false;
   }
-  *out = static_cast<std::size_t>(parsed);
+  std::size_t parsed = 0;
+  const char* begin = value.data();
+  const char* end = begin + value.size();
+  const auto res = std::from_chars(begin, end, parsed);
+  if (res.ec != std::errc{} || res.ptr != end) {
+    return false;
+  }
+  *out = parsed;
   return true;
 }
 
 bool ParseInt(const std::string& value, int* out) {
-  char* end = nullptr;
-  const long parsed = std::strtol(value.c_str(), &end, 10);
-  if (*end != '\0' || parsed < 0 || parsed > 1000000) {
+  if (value.empty()) {
     return false;
   }
-  *out = static_cast<int>(parsed);
+  int parsed = 0;
+  const char* begin = value.data();
+  const char* end = begin + value.size();
+  const auto res = std::from_chars(begin, end, parsed);
+  if (res.ec != std::errc{} || res.ptr != end || parsed < 0 ||
+      parsed > 1000000) {
+    return false;
+  }
+  *out = parsed;
   return true;
 }
 
@@ -52,6 +64,9 @@ bool Apply(Config* cfg, const std::string& key, const std::string& value) {
   }
   if (key == "max_pipeline_commands_per_read") {
     return ParseSize(value, &cfg->max_pipeline_commands_per_read);
+  }
+  if (key == "max_client_output_bytes") {
+    return ParseSize(value, &cfg->max_client_output_bytes);
   }
   if (key == "connect_timeout_ms") {
     return ParseInt(value, &cfg->connect_timeout_ms);
@@ -128,19 +143,36 @@ bool LoadConfigFromArgs(int argc, char** argv, Config* out) {
 }
 
 bool ValidateConfig(const Config& config, std::string* error) {
+  sockaddr_in addr{};
+  if (config.listen.port() == 0 || !config.listen.toSockAddr(&addr)) {
+    if (error) *error = "invalid listen endpoint";
+    return false;
+  }
+  if (config.redis.port() == 0 || config.redis.host() == "*" ||
+      config.redis.host() == "0" || config.redis.host() == "0.0.0.0" ||
+      !config.redis.toSockAddr(&addr)) {
+    if (error) *error = "invalid redis endpoint";
+    return false;
+  }
   if (config.workers <= 0) {
-    *error = "workers must be positive";
+    if (error) *error = "workers must be positive";
     return false;
   }
   if (config.backend_conns_per_worker <= 0 ||
       config.backend_conns_per_worker > 4) {
-    *error = "backend_conns_per_worker must be 1..4";
+    if (error) *error = "backend_conns_per_worker must be 1..4";
     return false;
   }
   if (config.max_request_bytes == 0 || config.max_bulk_bytes == 0 ||
       config.max_array_elements == 0 ||
-      config.max_pipeline_commands_per_read == 0) {
-    *error = "limits must be positive";
+      config.max_pipeline_commands_per_read == 0 ||
+      config.max_client_output_bytes == 0) {
+    if (error) *error = "limits must be positive";
+    return false;
+  }
+  if (config.connect_timeout_ms <= 0 || config.read_timeout_ms <= 0 ||
+      config.write_timeout_ms <= 0) {
+    if (error) *error = "timeouts must be positive";
     return false;
   }
   return true;

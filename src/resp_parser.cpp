@@ -71,13 +71,25 @@ bool RespParser::extractCommandInfo(const redis::RespValue& value,
   return true;
 }
 
+void RespParser::shrinkScratch() {
+  constexpr std::size_t kMaxRetainedScratch = 4096;
+  if (scratch_.capacity() > kMaxRetainedScratch) {
+    std::vector<redis::RespValue>().swap(scratch_);
+  }
+}
+
 ParseStatus RespParser::peekFrame(IoBuffer& input, std::size_t offset,
                                   RespFrameInfo* out) {
   if (offset > input.readableBytes()) return ParseStatus::kError;
   auto result = unpack(input.readableView().substr(offset));
-  if (result.status != redis::RespStatus::kOk) return convert(result.status);
+  if (result.status != redis::RespStatus::kOk) {
+    if (result.status != redis::RespStatus::kNeedMore) shrinkScratch();
+    return convert(result.status);
+  }
   RespFrameInfo info;
-  if (!extractCommandInfo(*result.value, &info)) return ParseStatus::kError;
+  const bool extracted = extractCommandInfo(*result.value, &info);
+  shrinkScratch();
+  if (!extracted) return ParseStatus::kError;
   info.consumed = result.consumed;
   *out = std::move(info);
   return ParseStatus::kOk;
@@ -86,7 +98,11 @@ ParseStatus RespParser::peekFrame(IoBuffer& input, std::size_t offset,
 ParseStatus RespParser::nextReplyFrame(IoBuffer& input, BufferChain* out,
                                        std::size_t* consumed) {
   auto result = unpack(input.readableView());
-  if (result.status != redis::RespStatus::kOk) return convert(result.status);
+  if (result.status != redis::RespStatus::kOk) {
+    if (result.status != redis::RespStatus::kNeedMore) shrinkScratch();
+    return convert(result.status);
+  }
+  shrinkScratch();
   *consumed = result.consumed;
   *out = input.slicePrefix(result.consumed);
   return ParseStatus::kOk;

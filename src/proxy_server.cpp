@@ -4,6 +4,7 @@
 #include "conn_util/socket_utils.h"
 #include "thread_worker.h"
 
+#include <cerrno>
 #include <csignal>
 #include <iostream>
 #include <poll.h>
@@ -24,8 +25,16 @@ int ProxyServer::run() {
   }
   for (int i = 0; i < config_.workers; ++i) {
     auto worker = std::make_unique<Worker>(i, config_, &rules_);
-    worker->start();
+    if (!worker->valid()) {
+      std::cerr << "failed to initialize worker notifier\n";
+      ::close(listen_fd_);
+      listen_fd_ = -1;
+      return 1;
+    }
     workers_.push_back(std::move(worker));
+  }
+  for (auto& worker : workers_) {
+    worker->start();
   }
   co::Coroutine* acceptor = co::co_create([this]() { acceptLoop(); });
   co::co_resume(acceptor);
@@ -35,18 +44,24 @@ int ProxyServer::run() {
 }
 
 void ProxyServer::acceptLoop() {
-  co::co_enable_hook_sys();
   std::size_t next_worker = 0;
   while (true) {
     sockaddr_in addr;
     socklen_t len = sizeof(addr);
-    int fd = co::co_accept(listen_fd_, reinterpret_cast<sockaddr*>(&addr), &len);
+    int fd = ::accept(listen_fd_, reinterpret_cast<sockaddr*>(&addr), &len);
     if (fd < 0) {
-      pollfd pfd{listen_fd_, POLLIN | POLLERR | POLLHUP, 0};
-      co::co_poll(&pfd, 1, 1000);
+      if (errno == EMFILE || errno == ENFILE) {
+        co::co_poll(nullptr, 0, 50);
+      } else if (errno != EINTR) {
+        pollfd pfd{listen_fd_, POLLIN | POLLERR | POLLHUP, 0};
+        co::co_poll(&pfd, 1, 1000);
+      }
       continue;
     }
-    conn_util::SetNonBlocking(fd);
+    if (conn_util::SetNonBlocking(fd) != 0) {
+      ::close(fd);
+      continue;
+    }
     conn_util::SetTcpNoDelay(fd);
     workers_[next_worker]->dispatchFd(fd);
     next_worker = (next_worker + 1) % workers_.size();

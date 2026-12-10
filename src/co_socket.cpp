@@ -11,6 +11,39 @@
 #include <unistd.h>
 
 namespace redis_proxy {
+namespace {
+
+constexpr int kWriteVectors = 64;
+
+int AppendVectors(iovec* out, int room, const BufferChain& chain,
+                  std::size_t index, std::size_t offset) {
+  const auto& slices = chain.slices();
+  int used = 0;
+  for (; index < slices.size() && used < room; ++index) {
+    const auto& slice = slices[index];
+    const auto size = slice.size();
+    if (size > offset) {
+      out[used++] = {const_cast<char*>(slice.data() + offset), size - offset};
+    }
+    offset = 0;
+  }
+  return used;
+}
+
+Status WriteOnce(int fd, const iovec* vec, int count, std::size_t* written) {
+  *written = 0;
+  if (count == 0) return Status::Ok();
+  ssize_t n;
+  do {
+    n = ::writev(fd, vec, count);
+  } while (n < 0 && errno == EINTR);
+  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return Status::Ok();
+  if (n <= 0) return Status::IoError(n == 0 ? "zero write" : std::strerror(errno));
+  *written = static_cast<std::size_t>(n);
+  return Status::Ok();
+}
+
+}  // namespace
 
 CoSocket::CoSocket(int fd) : fd_(fd) {}
 
@@ -63,11 +96,13 @@ Status CoSocket::connectTo(const Endpoint& endpoint, int timeout_ms) {
   if (ret == 0) {
     return Status::Ok();
   }
-  if (errno != EINPROGRESS && errno != EAGAIN) {
+  if (errno != EINPROGRESS && errno != EAGAIN && errno != EINTR) {
     return Status::IoError(std::strerror(errno));
   }
   pollfd pfd{fd_, POLLOUT | POLLERR | POLLHUP, 0};
-  ret = co::co_poll(&pfd, 1, timeout_ms);
+  do {
+    ret = co::co_poll(&pfd, 1, timeout_ms);
+  } while (ret < 0 && errno == EINTR);
   if (ret <= 0) {
     return Status::IoError("connect timeout");
   }
@@ -80,79 +115,67 @@ Status CoSocket::connectTo(const Endpoint& endpoint, int timeout_ms) {
 }
 
 Status CoSocket::readSome(IoBuffer* out, int timeout_ms) {
-  std::size_t writable = 0;
-  char* dst = out->reserveWritable(&writable);
-  const ssize_t n = ::read(fd_, dst, writable);
-  if (n > 0) {
-    out->commitWrite(static_cast<std::size_t>(n));
-    return Status::Ok();
-  }
-  if (n == 0) {
-    return Status::Closed("peer closed");
-  }
-  if (errno == EAGAIN || errno == EWOULDBLOCK) {
-    pollfd pfd{fd_, POLLIN | POLLERR | POLLHUP, 0};
-    const int ret = co::co_poll(&pfd, 1, timeout_ms);
-    if (ret <= 0) {
-      return Status::IoError("read timeout");
+  for (;;) {
+    std::size_t writable = 0;
+    char* dst = out->reserveWritable(&writable);
+    ssize_t n;
+    do {
+      n = ::read(fd_, dst, writable);
+    } while (n < 0 && errno == EINTR);
+    if (n > 0) {
+      out->commitWrite(static_cast<std::size_t>(n));
+      return Status::Ok();
     }
-    return readSome(out, timeout_ms);
+    if (n == 0) {
+      return Status::Closed("peer closed");
+    }
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+      pollfd pfd{fd_, POLLIN | POLLERR | POLLHUP, 0};
+      const int ret = co::co_poll(&pfd, 1, timeout_ms);
+      if (ret < 0 && errno == EINTR) continue;
+      if (ret <= 0) {
+        return Status::IoError("read timeout");
+      }
+      continue;
+    }
+    return Status::IoError(std::strerror(errno));
   }
-  return Status::IoError(std::strerror(errno));
 }
 
 Status CoSocket::writeAll(const BufferChain& chain, int timeout_ms) {
+  return writeRemaining(chain, 0, timeout_ms);
+}
+
+Status CoSocket::tryWrite(const BufferChain* const* chains, std::size_t count, std::size_t* written) {
+  iovec vec[kWriteVectors];
+  int used = 0;
+  for (std::size_t i = 0; i < count && used < kWriteVectors; ++i)
+    used += AppendVectors(vec + used, kWriteVectors - used, *chains[i], 0, 0);
+  return WriteOnce(fd_, vec, used, written);
+}
+
+Status CoSocket::writeRemaining(const BufferChain& chain, std::size_t offset, int timeout_ms) {
   const auto& slices = chain.slices();
   std::size_t index = 0;
-  std::size_t offset = 0;
-
   while (index < slices.size()) {
-    iovec iov[64];
-    int iovcnt = 0;
-    for (std::size_t i = index; i < slices.size() && iovcnt < 64; ++i) {
-      const BufferSlice& slice = slices[i];
-      const std::size_t slice_offset = (i == index) ? offset : 0;
-      if (slice.size() <= slice_offset) {
-        continue;
-      }
-      iov[iovcnt].iov_base = const_cast<char*>(slice.data() + slice_offset);
-      iov[iovcnt].iov_len = slice.size() - slice_offset;
-      ++iovcnt;
+    if (offset >= slices[index].size()) {
+      offset -= slices[index++].size();
+      continue;
     }
-
-    if (iovcnt == 0) {
-      return Status::Ok();
-    }
-
-    const ssize_t n = ::writev(fd_, iov, iovcnt);
+    iovec vec[kWriteVectors];
+    int count = AppendVectors(vec, kWriteVectors, chain, index, offset);
+    std::size_t n;
+    Status st = WriteOnce(fd_, vec, count, &n);
+    if (!st.ok()) return st;
     if (n > 0) {
-      std::size_t written = static_cast<std::size_t>(n);
-      while (written > 0 && index < slices.size()) {
-        const std::size_t available = slices[index].size() - offset;
-        if (written < available) {
-          offset += written;
-          written = 0;
-        } else {
-          written -= available;
-          ++index;
-          offset = 0;
-        }
-      }
+      offset += n;
       continue;
     }
-
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      pollfd pfd{fd_, POLLOUT | POLLERR | POLLHUP, 0};
-      const int ret = co::co_poll(&pfd, 1, timeout_ms);
-      if (ret <= 0) {
-        return Status::IoError("write timeout");
-      }
-      continue;
-    }
-
-    return Status::IoError(n == 0 ? "zero write" : std::strerror(errno));
+    pollfd pfd{fd_, POLLOUT | POLLERR | POLLHUP, 0};
+    const int ret = co::co_poll(&pfd, 1, timeout_ms);
+    if (ret < 0 && errno == EINTR) continue;
+    if (ret <= 0) return Status::IoError("write timeout");
   }
-
   return Status::Ok();
 }
 

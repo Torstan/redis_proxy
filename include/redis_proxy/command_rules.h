@@ -12,8 +12,8 @@ namespace redis_proxy {
 
 struct CommandRule {
   bool allowed = false;
-  uint16_t min_argc = 0;
-  uint16_t max_argc = 0;
+  std::size_t min_argc = 0;
+  std::size_t max_argc = 0;
   bool read = false;
   bool write = false;
   bool dangerous = false;
@@ -30,8 +30,8 @@ private:
   std::unordered_map<std::string, CommandRule> rules_;
 
   static std::string normalize(std::string_view command);
-  void allow(std::string_view command, uint16_t min_argc, uint16_t max_argc,
-             bool read, bool write);
+  void allow(std::string_view command, std::size_t min_argc,
+             std::size_t max_argc, bool read, bool write);
   void deny(std::string_view command);
 };
 

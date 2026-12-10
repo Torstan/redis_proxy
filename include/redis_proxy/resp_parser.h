@@ -38,6 +38,7 @@ private:
   std::size_t max_frame_bytes_ = std::numeric_limits<std::size_t>::max();
 
   redis::RespResult unpack(std::string_view input);
+  void shrinkScratch();
   ParseStatus convert(redis::RespStatus status) const;
   bool extractCommandInfo(const redis::RespValue& value,
                           RespFrameInfo* out) const;

@@ -91,3 +91,7 @@ if(REDIS_PROXY_BUILD_BENCH AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/proxy_be
   add_executable(proxy_bench bench/proxy_bench.cpp)
   target_link_libraries(proxy_bench PRIVATE redis_proxy_core)
 endif()
+
+if(REDIS_PROXY_BUILD_BENCH)
+  add_subdirectory(proxy-benchmark benchmark-build)
+endif()

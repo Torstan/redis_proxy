@@ -4,6 +4,8 @@
 #include "conn_util/socket_utils.h"
 #include "task.h"
 
+#include <algorithm>
+#include <array>
 #include <unordered_set>
 #include <utility>
 
@@ -91,7 +93,6 @@ void BackendChannel::stop() {
 }
 
 void BackendChannel::run() {
-  co::co_enable_hook_sys();
   while (!stop_requested_) {
     state_ = State::kConnecting;
     Status st = connectOnce();
@@ -120,17 +121,34 @@ void BackendChannel::writerLoop() {
       writer_signal_.wait();
       continue;
     }
-    auto batch = std::move(write_queue_.front());
-    write_queue_.pop_front();
-    // Replies can arrive while writeAll is suspended on a partial write.
-    pending_queue_.push_back({batch.owner, batch.command_count});
-    Status st = socket_.writeAll(batch.bytes, config_.write_timeout_ms);
-    if (!st.ok()) failConnection(st);
+    std::size_t written = 0;
+    if (write_queue_.size() > 1) {
+      std::array<const BufferChain*, 64> chains;
+      const auto count = std::min(chains.size(), write_queue_.size());
+      for (std::size_t i = 0; i < count; ++i) chains[i] = &write_queue_[i].bytes;
+      Status st = socket_.tryWrite(chains.data(), count, &written);
+      if (!st.ok()) {
+        failConnection(st);
+        break;
+      }
+    }
+    // tryWrite cannot yield. Publish reply slots before any reader or detach can run.
+    // If the socket was full, claim just the front batch as in the single-batch path.
+    do {
+      auto batch = std::move(write_queue_.front());
+      write_queue_.pop_front();
+      pending_queue_.push_back({batch.owner, batch.command_count});
+      if (written < batch.bytes.size()) {
+        Status st = socket_.writeRemaining(batch.bytes, written, config_.write_timeout_ms);
+        if (!st.ok()) failConnection(st);
+        break;
+      }
+      written -= batch.bytes.size();
+    } while (written != 0);
   }
 }
 
 void BackendChannel::readerLoop() {
-  co::co_enable_hook_sys();
   while (isHealthy()) {
     Status st = socket_.readSome(&redis_in_, config_.read_timeout_ms);
     if (!isHealthy()) break;

@@ -104,7 +104,9 @@ void BufferSlice::reset() {
   length_ = 0;
 }
 
-const char* BufferSlice::data() const { return block_->data() + offset_; }
+const char* BufferSlice::data() const {
+  return block_ ? block_->data() + offset_ : nullptr;
+}
 
 std::size_t BufferSlice::size() const { return length_; }
 
@@ -144,12 +146,15 @@ std::string BufferChain::toStringForTest() const {
   std::string out;
   out.reserve(total_);
   for (const auto& slice : slices_) {
-    out.append(slice.data(), slice.size());
+    if (!slice.empty()) {
+      out.append(slice.data(), slice.size());
+    }
   }
   return out;
 }
 
-BlockPool::BlockPool(std::size_t block_size) : block_size_(block_size) {}
+BlockPool::BlockPool(std::size_t block_size, std::size_t max_free_blocks)
+    : block_size_(block_size), max_free_blocks_(max_free_blocks) {}
 
 BufferBlock* BlockPool::acquire() {
   if (free_.empty()) {
@@ -162,6 +167,10 @@ BufferBlock* BlockPool::acquire() {
 }
 
 void BlockPool::recycle(BufferBlock* block) {
+  if (free_.size() >= max_free_blocks_) {
+    delete block;
+    return;
+  }
   block->reset();
   free_.emplace_back(block);
 }
@@ -174,12 +183,21 @@ IoBuffer::IoBuffer(BlockPool* pool) : pool_(pool) {}
 
 IoBuffer::~IoBuffer() { clear(); }
 
+void IoBuffer::resetLinearized() {
+  constexpr std::size_t kMaxRetainedLinearized = 64 * 1024;
+  linearized_.clear();
+  if (linearized_.capacity() > kMaxRetainedLinearized) {
+    std::string().swap(linearized_);
+  }
+  linearized_offset_ = 0;
+  linearized_bytes_ = 0;
+}
+
 void IoBuffer::clear() {
   for (auto* block : blocks_) block->release();
   blocks_.clear();
   readable_bytes_ = 0;
-  linearized_.clear();
-  linearized_offset_ = 0;
+  resetLinearized();
 }
 
 char* IoBuffer::reserveWritable(std::size_t* writable) {
@@ -193,8 +211,6 @@ char* IoBuffer::reserveWritable(std::size_t* writable) {
 void IoBuffer::commitWrite(std::size_t n) {
   blocks_.back()->advanceEnd(n);
   readable_bytes_ += n;
-  linearized_.clear();
-  linearized_offset_ = 0;
 }
 
 void IoBuffer::append(std::string_view data) {
@@ -215,7 +231,19 @@ std::size_t IoBuffer::readableBytes() const {
 void IoBuffer::consume(std::size_t n) {
   n = std::min(n, readable_bytes_);
   readable_bytes_ -= n;
-  if (!linearized_.empty()) linearized_offset_ += n;
+  if (linearized_bytes_ > 0) {
+    if (n >= linearized_bytes_) {
+      resetLinearized();
+    } else {
+      linearized_offset_ += n;
+      linearized_bytes_ -= n;
+      if (linearized_offset_ >= 64 * 1024 &&
+          linearized_offset_ >= linearized_.size() / 2) {
+        linearized_.erase(0, linearized_offset_);
+        linearized_offset_ = 0;
+      }
+    }
+  }
   while (n > 0 && !blocks_.empty()) {
     BufferBlock* block = blocks_.front();
     const std::size_t take = std::min(n, block->size());
@@ -231,17 +259,33 @@ void IoBuffer::consume(std::size_t n) {
 std::string_view IoBuffer::readableView() {
   if (readable_bytes_ == 0) return {};
   if (blocks_.front()->size() == readable_bytes_) {
+    if (linearized_bytes_ > 0) resetLinearized();
     return std::string_view(blocks_.front()->data() + blocks_.front()->begin(),
                             readable_bytes_);
   }
-  if (linearized_.empty()) {
-    linearized_.reserve(readable_bytes_);
-    for (auto* block : blocks_) {
-      linearized_.append(block->data() + block->begin(), block->size());
+  if (linearized_bytes_ < readable_bytes_) {
+    if (linearized_offset_ > 0 &&
+        linearized_offset_ >= linearized_.size() / 2) {
+      linearized_.erase(0, linearized_offset_);
+      linearized_offset_ = 0;
     }
-    linearized_offset_ = 0;
+    if (linearized_.empty()) {
+      linearized_.reserve(readable_bytes_);
+    }
+    std::size_t skip = linearized_bytes_;
+    for (auto* block : blocks_) {
+      const std::size_t sz = block->size();
+      if (skip >= sz) {
+        skip -= sz;
+        continue;
+      }
+      linearized_.append(block->data() + block->begin() + skip, sz - skip);
+      skip = 0;
+    }
+    linearized_bytes_ = readable_bytes_;
   }
-  return std::string_view(linearized_).substr(linearized_offset_);
+  return std::string_view(linearized_).substr(linearized_offset_,
+                                              linearized_bytes_);
 }
 
 BufferChain IoBuffer::slicePrefix(std::size_t n) {

@@ -26,6 +26,7 @@ int main() {
     out << "max_bulk_bytes = 2048\n";
     out << "max_array_elements = 32\n";
     out << "max_pipeline_commands_per_read = 16\n";
+    out << "max_client_output_bytes = 8192\n";
   }
 
   redis_proxy::Config cfg;
@@ -38,6 +39,7 @@ int main() {
   RP_REQUIRE(cfg.max_bulk_bytes == 2048);
   RP_REQUIRE(cfg.max_array_elements == 32);
   RP_REQUIRE(cfg.max_pipeline_commands_per_read == 16);
+  RP_REQUIRE(cfg.max_client_output_bytes == 8192);
 
   const char* argv[] = {"redis_proxy", "--config", path, "--workers", "4",
                         "--backend-conns", "2", "--listen",
@@ -48,6 +50,34 @@ int main() {
   RP_REQUIRE(cli_cfg.workers == 4);
   RP_REQUIRE(cli_cfg.backend_conns_per_worker == 2);
   RP_REQUIRE(cli_cfg.listen.port() == 6390);
+
+  auto check_bad_file = [](const std::string& content) {
+    const char* bad_path = "config_test_bad.conf";
+    {
+      std::ofstream out(bad_path);
+      out << content;
+    }
+    redis_proxy::Config bad_cfg;
+    const bool ok = redis_proxy::LoadConfigFile(bad_path, &bad_cfg);
+    std::remove(bad_path);
+    RP_REQUIRE(!ok);
+  };
+  check_bad_file("max_request_bytes = \n");
+  check_bad_file("max_request_bytes = -1\n");
+  check_bad_file("max_request_bytes = 999999999999999999999999999999\n");
+  check_bad_file("max_client_output_bytes = 0\n");
+  check_bad_file("read_timeout_ms = \n");
+  check_bad_file("read_timeout_ms = 0\n");
+  check_bad_file("write_timeout_ms = 0\n");
+  check_bad_file("connect_timeout_ms = 0\n");
+  check_bad_file("redis = invalid-host:6380\n");
+  check_bad_file("redis = 0.0.0.0:6380\n");
+  check_bad_file("listen = invalid-host:6379\n");
+
+  const char* bad_redis_argv[] = {"redis_proxy", "--redis", "badhost:6380"};
+  redis_proxy::Config bad_cli;
+  RP_REQUIRE(!redis_proxy::LoadConfigFromArgs(
+      3, const_cast<char**>(bad_redis_argv), &bad_cli));
 
   std::remove(path);
   std::cout << "config_test passed\n";

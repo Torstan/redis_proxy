@@ -1,0 +1,285 @@
+#include "connection.h"
+
+#include "conn_util/socket_utils.h"
+#include "redis/resp.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <charconv>
+#include <climits>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+#include <vector>
+
+namespace benchmark {
+namespace {
+
+constexpr size_t kFrameParts = std::tuple_size<Workload::Frame>::value;
+constexpr size_t kBatchFrames = std::min<size_t>(128, IOV_MAX / kFrameParts);
+constexpr size_t kIoBudget = 256 * 1024;
+constexpr size_t kUnexpectedLimit = 64 * 1024;
+
+int frameVectors(iovec* out, const Workload::Frame& frame, size_t skip = 0) {
+  int count = 0;
+  for (auto part : frame) {
+    if (skip >= part.size()) {
+      skip -= part.size();
+      continue;
+    }
+    part.remove_prefix(skip);
+    out[count++] = {const_cast<char*>(part.data()), part.size()};
+    skip = 0;
+  }
+  return count;
+}
+
+bool wouldBlock() {
+  return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+}
+
+// GET only needs the completion time. Consume the payload as it arrives, keeping
+// the number of remaining bytes (including the final CRLF) across recv calls.
+redis::RespStatus consumeGetBulk(std::string_view& bytes, std::uint64_t& remaining) {
+  using Status = redis::RespStatus;
+  if (remaining == 0) {
+    const auto lf = bytes.find('\n');
+    if (lf == bytes.npos) return bytes.size() < kUnexpectedLimit ? Status::kNeedMore : Status::kError;
+    if (lf < 3 || lf >= kUnexpectedLimit || bytes[lf - 1] != '\r') return Status::kError;
+    std::int64_t size;
+    const char* end = bytes.data() + lf - 1;
+    const auto parsed = std::from_chars(bytes.data() + 1, end, size);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || size < -1) return Status::kError;
+    bytes.remove_prefix(lf + 1);
+    if (size == -1) return Status::kOk;
+    remaining = static_cast<std::uint64_t>(size) + 2;
+  }
+  const size_t n = std::min<std::uint64_t>(bytes.size(), remaining);
+  if (remaining >= 2 && remaining - 2 < n && bytes[remaining - 2] != '\r') return Status::kError;
+  if (n == remaining && bytes[n - 1] != '\n') return Status::kError;
+  bytes.remove_prefix(n);
+  remaining -= n;
+  return remaining == 0 ? Status::kOk : Status::kNeedMore;
+}
+
+}  // namespace
+
+Connection::Connection(const Options& options, const Workload& workload)
+    : options_(options), workload_(workload),
+      frame_bytes_(workload.frameBytes()),
+      timeout_(options.timeout_ms) {}
+
+short Connection::events() const {
+  return POLLIN | (connecting_ || write_blocked_ ? POLLOUT : 0);
+}
+
+size_t Connection::capacity() const {
+  return ready() && !write_blocked_ && outstanding_ == 0 ? options_.pipeline_len : 0;
+}
+
+Time Connection::nextCheck(bool allow_connect) const {
+  if (connecting_ || (fd() < 0 && allow_connect)) return connect_timer_;
+  return starts_.empty() ? Time::max() : starts_.front().at + timeout_;
+}
+
+bool Connection::expired(Time now) const {
+  return !starts_.empty() && now - starts_.front().at >= timeout_;
+}
+
+void Connection::close(Time now, Timeline& stats) {
+  socket_.close();
+  for (const Starts& group : starts_) {
+    auto outcome = now - group.at >= timeout_ ? Outcome::Timeout : Outcome::Disconnected;
+    for (size_t i = 0; i < group.count; ++i) stats.finish(now, group.at, outcome);
+  }
+  starts_.clear();
+  outstanding_ = 0;
+  partial_offset_ = 0;
+  get_bulk_left_ = 0;
+  incomplete_reply_.clear();
+  write_blocked_ = false;
+  connecting_ = false;
+  connect_timer_ = now + std::chrono::milliseconds(100);
+}
+
+void Connection::tick(Time now, bool allow_connect, Timeline& stats) {
+  if ((connecting_ && now >= connect_timer_) || expired(now)) {
+    close(now, stats);
+  }
+  if (!allow_connect || fd() >= 0 || now < connect_timer_) return;
+  sockaddr_in addr{};
+  socket_.reset(conn_util::CreateTcpClientSocket());
+  if (fd() >= 0 && options_.server.toSockAddr(&addr)) {
+    if (::connect(fd(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) return;
+    if (errno == EINPROGRESS || errno == EINTR) {
+      connecting_ = true;
+      connect_timer_ = now + timeout_;
+      return;
+    }
+  }
+  close(now, stats);
+}
+
+size_t Connection::send(size_t permits, size_t first_set_key, std::mt19937_64& get_rng, Timeline& stats,
+                        std::vector<std::string>& frame_heads) {
+  const size_t budget = std::min(permits, capacity());
+  const bool random_get = options_.command == Command::Get && options_.key_count > 1;
+  std::uniform_int_distribution<size_t> get_key(0, options_.key_count - 1);
+  const size_t batch_limit = std::min(kBatchFrames,
+                                     std::max<size_t>(1, kIoBudget / frame_bytes_));
+  size_t started = 0;
+  while (started < budget) {
+    const size_t count = std::min(budget - started, batch_limit);
+    if (frame_heads.size() < count) frame_heads.resize(count);
+    iovec vec[kBatchFrames * kFrameParts];
+    size_t keys[kBatchFrames];
+    int nvec = 0;
+    for (size_t i = 0; i < count; ++i) {
+      size_t key = 0;
+      if (random_get) key = get_key(get_rng);
+      else if (options_.command == Command::Set) key = first_set_key + started + i;
+      keys[i] = key;
+      nvec += frameVectors(vec + nvec, workload_.frame(key, frame_heads[i]));
+    }
+    const Time now = Clock::now();
+    if (expired(now)) {
+      close(now, stats);
+      break;
+    }
+    const ssize_t n = ::writev(fd(), vec, nvec);
+    if (n <= 0) {
+      if (n < 0 && wouldBlock()) write_blocked_ = true;
+      else close(Clock::now(), stats);
+      break;
+    }
+    const size_t complete = static_cast<size_t>(n) / frame_bytes_;
+    partial_offset_ = static_cast<size_t>(n) % frame_bytes_;
+    const size_t accepted = complete + (partial_offset_ != 0);
+    starts_.push_back({now, accepted});
+    outstanding_ += accepted;
+    started += accepted;
+    stats.started(now, accepted);
+    if (complete) stats.sent(Clock::now(), complete);
+    if (partial_offset_) partial_key_ = keys[complete];
+    if (complete < count) {
+      write_blocked_ = true;
+      break;
+    }
+  }
+  return started;
+}
+
+void Connection::finishPartial(Timeline& stats) {
+  write_blocked_ = false;
+  if (!partial_offset_) return;
+  std::string head;
+  iovec vec[kFrameParts];
+  const int count = frameVectors(vec, workload_.frame(partial_key_, head), partial_offset_);
+  const ssize_t n = ::writev(fd(), vec, count);
+  if (n > 0) {
+    partial_offset_ += static_cast<size_t>(n);
+    if (partial_offset_ == frame_bytes_) {
+      partial_offset_ = 0;
+      stats.sent(Clock::now(), 1);
+      return;
+    }
+  } else if (n == 0 || !wouldBlock()) {
+    close(Clock::now(), stats);
+    return;
+  }
+  write_blocked_ = true;
+}
+
+bool Connection::parseReplies(std::string_view bytes, Timeline& stats) {
+  const bool buffered = !incomplete_reply_.empty();
+  if (buffered) {
+    incomplete_reply_.append(bytes.data(), bytes.size());
+    bytes = incomplete_reply_;
+  }
+  // A well-framed unexpected reply still occupies exactly one FIFO position.
+  const redis::RespLimits limits{kUnexpectedLimit, kUnexpectedLimit / 3, 8};
+  while (!bytes.empty()) {
+    if (outstanding_ <= (partial_offset_ != 0)) return false;
+    auto outcome = Outcome::Success;
+    if (options_.command == Command::Get && (get_bulk_left_ || bytes.front() == '$')) {
+      auto status = consumeGetBulk(bytes, get_bulk_left_);
+      if (status == redis::RespStatus::kNeedMore) break;
+      if (status != redis::RespStatus::kOk) return false;
+    } else {
+      redis::RespValue value;
+      const size_t max_frame = bytes.front() == '$' ? kUnexpectedLimit + 32 : kUnexpectedLimit;
+      auto frame = bytes.substr(0, max_frame);
+      auto reply = redis::UnpackOne(frame, &value, 1, limits);
+      if (reply.status == redis::RespStatus::kNoMemory) {
+        // Only an unexpected array needs element scratch.
+        std::vector<redis::RespValue> elements(frame.size() / 3 + 1);
+        reply = redis::UnpackOne(frame, elements.data(), elements.size(), limits);
+        value.type = redis::RespType::kArray;
+        if (reply.status == redis::RespStatus::kNoMemory) reply.status = redis::RespStatus::kNeedMore;
+      }
+      if (reply.status == redis::RespStatus::kNeedMore) {
+        if (bytes.size() >= max_frame) return false;
+        break;
+      }
+      if (reply.status != redis::RespStatus::kOk) return false;
+      const bool ok = value.type == redis::RespType::kSimpleString &&
+                      ((options_.command == Command::Ping && value.text == "PONG") ||
+                       (options_.command == Command::Set && value.text == "OK"));
+      if (!ok) outcome = Outcome::ReplyError;
+      bytes.remove_prefix(reply.consumed);
+    }
+    const Time now = Clock::now();
+    if (expired(now)) return false;
+    auto& first = starts_.front();
+    stats.finish(now, first.at, outcome);
+    if (--first.count == 0) starts_.pop_front();
+    --outstanding_;
+  }
+  if (buffered) incomplete_reply_.erase(0, incomplete_reply_.size() - bytes.size());
+  else if (!bytes.empty()) incomplete_reply_.assign(bytes.data(), bytes.size());
+  return true;
+}
+
+void Connection::readReplies(short revents, Timeline& stats) {
+  char data[16 * 1024];
+  size_t read_bytes = 0;
+  while (read_bytes < kIoBudget) {
+    const ssize_t n = ::recv(fd(), data, sizeof(data), 0);
+    if (n > 0 && parseReplies({data, static_cast<size_t>(n)}, stats)) {
+      read_bytes += static_cast<size_t>(n);
+      if (outstanding_ == 0 && !(revents & (POLLERR | POLLHUP))) return;
+      continue;
+    }
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && wouldBlock() && !(revents & (POLLERR | POLLHUP))) return;
+    close(Clock::now(), stats);
+    return;
+  }
+}
+
+void Connection::onEvents(short revents, Timeline& stats) {
+  if (!revents || fd() < 0) return;
+  const Time now = Clock::now();
+  if ((revents & POLLNVAL) || expired(now)) {
+    close(now, stats);
+    return;
+  }
+  if (connecting_) {
+    int error = 0;
+    socklen_t len = sizeof(error);
+    if (now >= connect_timer_ || getsockopt(fd(), SOL_SOCKET, SO_ERROR, &error, &len) ||
+        error != 0) {
+      close(now, stats);
+      return;
+    }
+    connecting_ = false;
+  }
+  if (revents & (POLLIN | POLLERR | POLLHUP)) readReplies(revents, stats);
+  if (ready() && (revents & POLLOUT) && write_blocked_) {
+    const Time before_write = Clock::now();
+    if (expired(before_write)) close(before_write, stats);
+    else finishPartial(stats);
+  }
+}
+
+}  // namespace benchmark

@@ -37,6 +37,7 @@ private:
   RespParser parser_;
   IoBuffer client_in_;
   std::deque<BufferChain> client_out_;
+  std::size_t client_out_bytes_ = 0;
   CoroutineSignal output_signal_;
   CoroutineSignal reply_signal_;
   BackendChannel* current_backend_ = nullptr;
@@ -51,6 +52,7 @@ private:
   void drain(std::string_view error = {});
   void abort();
   void finishLoop();
+  bool enqueueOutput(BufferChain bytes);
   bool submitBatch(BufferChain bytes, uint32_t command_count);
 };
 

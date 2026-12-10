@@ -4,11 +4,13 @@
 #include <iostream>
 #include <csignal>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class FakeSink : public redis_proxy::ReplySink {
 public:
   void onBackendReply(redis_proxy::BufferChain reply) override {
+    RP_REQUIRE(!co::co_is_enable_sys_hook());
     replies.push_back(reply.toStringForTest());
     if (on_reply) on_reply();
   }
@@ -24,6 +26,9 @@ int main() {
     using namespace redis_proxy;
     Config cfg;
     int listener = ListenForTest(&cfg.redis);
+    const int receive_buffer = 64 * 1024;
+    RP_REQUIRE(setsockopt(listener, SOL_SOCKET, SO_RCVBUF,
+                          &receive_buffer, sizeof(receive_buffer)) == 0);
     BlockPool pool(32768);
     BackendChannel channel(cfg.redis, &pool);
     FakeSink a, b;
@@ -55,24 +60,34 @@ int main() {
     RP_REQUIRE(channel.queuedCommandCount() == 0);
     b.on_reply = {};
 
-    // Cancel an owner while a large batch is still being written. Its bytes
-    // must finish before the next owner's request, and its reply is discarded.
+    // One short write can finish the first PING, enter the SET batch, and
+    // leave TIME untouched. Only the untouched batch can be withdrawn.
     const std::string value(4 * 1024 * 1024, 'x');
     std::string large_request;
     redis::PackCommand({"SET", "k", value}, &large_request);
-    channel.submit(&a, MakeBufferChain(&pool, ping + large_request), 2);
+    // A single slice leaves room for the later requests in the same writev.
+    BlockPool single_block(ping.size() + large_request.size());
+    FakeSink withdrawn;
+    channel.submit(&withdrawn, MakeBufferChain(&pool, ping), 1);
+    channel.submit(&a, MakeBufferChain(&single_block, ping + large_request), 2);
+    channel.submit(&withdrawn, MakeBufferChain(&pool, "*1\r\n$4\r\nTIME\r\n"), 1);
     channel.submit(&b, MakeBufferChain(&pool, ping), 1);
-    RP_REQUIRE(peer.readSome(&input, 2000).ok());
-    RP_REQUIRE(input.readableBytes() < large_request.size());
-    RequireEqual(ReadBytes(&peer, &input, ping.size()), ping);
-    RP_REQUIRE(peer.writeAll(MakeBufferChain(&pool, "+PONG\r\n"), 2000).ok());
+    RequireEqual(ReadBytes(&peer, &input, 2 * ping.size() + 1), ping + ping + "*");
+    RP_REQUIRE(peer.writeAll(MakeBufferChain(&pool, "+FIRST\r\n+PONG\r\n"), 2000).ok());
     WaitUntil([&] { return a.replies.size() == 1; });
     channel.detachOwner(&a);
-    RequireEqual(ReadBytes(&peer, &input, large_request.size() + ping.size()),
-                 large_request + ping);
+    channel.detachOwner(&withdrawn);
+    RequireEqual(ReadBytes(&peer, &input, large_request.size() - 1),
+                 std::string_view(large_request).substr(1));
+    RequireEqual(ReadBytes(&peer, &input, ping.size()), ping);
     RP_REQUIRE(peer.writeAll(MakeBufferChain(&pool, "+OK\r\n+PONG\r\n"), 2000).ok());
     WaitUntil([&] { return b.replies.size() == 3; });
     RP_REQUIRE(a.replies.size() == 1);
+    RequireEqual(a.replies.front(), "+PONG\r\n");
+    RP_REQUIRE(withdrawn.replies.size() == 1);
+    RequireEqual(withdrawn.replies.front(), "+FIRST\r\n");
+    RequireEqual(b.replies.back(), "+PONG\r\n");
+    RP_REQUIRE(channel.queuedCommandCount() == 0);
 
     // Reply limits follow the configured limits, including bulk > 1 MiB.
     channel.submit(&b, MakeBufferChain(&pool, ping), 1);

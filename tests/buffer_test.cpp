@@ -78,6 +78,44 @@ int main() {
   RequireEqual(prefix.toStringForTest(), "fghijklmnopqrst");
   RP_REQUIRE(cached.readableView().empty());
 
+  // Empty BufferSlice must not dereference a null block pointer.
+  redis_proxy::BufferSlice empty_slice;
+  RP_REQUIRE(empty_slice.data() == nullptr);
+  RP_REQUIRE(empty_slice.empty());
+  redis_proxy::BufferChain empty_chain;
+  empty_chain.append(empty_slice);
+  RequireEqual(empty_chain.toStringForTest(), "");
+
+  // BlockPool must bound retained free blocks to avoid permanent RSS pinning.
+  {
+    redis_proxy::BlockPool bounded(16);
+    std::vector<redis_proxy::BufferBlock*> blocks;
+    for (int i = 0; i < 300; ++i) blocks.push_back(bounded.acquire());
+    for (auto* b : blocks) b->release();
+    RP_REQUIRE(bounded.freeCountForTest() <= 256);
+  }
+
+  // Incremental multi-block reads/consumes preserve exact bytes.
+  {
+    redis_proxy::BlockPool stream_pool(32);
+    redis_proxy::IoBuffer stream(&stream_pool);
+    std::string expected;
+    for (int i = 0; i < 64; ++i) {
+      std::string chunk(20, static_cast<char>('a' + (i % 26)));
+      stream.append(chunk);
+      expected += chunk;
+      RequireEqual(stream.readableView(), expected);
+      if (i % 3 == 0) {
+        auto sliced = stream.slicePrefix(7);
+        RequireEqual(sliced.toStringForTest(), expected.substr(0, 7));
+        expected.erase(0, 7);
+        RequireEqual(stream.readableView(), expected);
+      }
+    }
+    stream.consume(expected.size());
+    RP_REQUIRE(stream.readableView().empty());
+  }
+
   std::cout << "buffer_test passed\n";
   return 0;
 }

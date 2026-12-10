@@ -18,6 +18,7 @@ struct Config {
   std::size_t max_bulk_bytes = 512* 1024 * 1024;
   std::size_t max_array_elements = 1024 * 1024;
   std::size_t max_pipeline_commands_per_read = 1024 * 1024;
+  std::size_t max_client_output_bytes = 64 * 1024 * 1024;
   int connect_timeout_ms = 5000;
   int read_timeout_ms = 30000;
   int write_timeout_ms = 30000;

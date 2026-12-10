@@ -30,7 +30,10 @@ int main() {
       bool finished = false;
       auto session = std::make_unique<ClientSession>(fds[0], cfg, &rules,
                                                       &backends, &pool);
-      session->start([&](ClientSession*) { finished = true; });
+      session->start([&](ClientSession*) {
+        RP_REQUIRE(!co::co_is_enable_sys_hook());
+        finished = true;
+      });
       CoSocket client(fds[1]);
       IoBuffer client_input(&pool);
       const std::string request = invalid_suffix ? ping + "*1\r\n$4\r\nAUTH\r\n"
@@ -119,6 +122,30 @@ int main() {
     WaitUntil([&] { return backends.channelForTest(0)->queuedCommandCount() == 0; });
     slow_client.close();
     WaitUntil([&] { return slow_finished; });
+
+    // A slow reader whose queued output exceeds max_client_output_bytes must be aborted.
+    {
+      int oom_fds[2];
+      RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, oom_fds) == 0);
+      conn_util::SetNonBlocking(oom_fds[0]);
+      conn_util::SetNonBlocking(oom_fds[1]);
+      int tiny_buf = 1024;
+      setsockopt(oom_fds[0], SOL_SOCKET, SO_SNDBUF, &tiny_buf, sizeof(tiny_buf));
+      Config bounded_cfg = cfg;
+      bounded_cfg.max_client_output_bytes = 4096;
+      bounded_cfg.max_pipeline_commands_per_read = 16;
+      bool oom_finished = false;
+      ClientSession oom_session(oom_fds[0], bounded_cfg, &rules, &backends, &pool);
+      oom_session.start([&](ClientSession*) { oom_finished = true; });
+      CoSocket oom_client(oom_fds[1]);
+      RP_REQUIRE(oom_client.writeAll(MakeBufferChain(&pool, ping + ping), 2000).ok());
+      ReadBytes(&backend, &backend_input, ping.size() * 2);
+      const std::string reply_chunk = "$8192\r\n" + std::string(8192, 'a') + "\r\n";
+      RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, reply_chunk + reply_chunk), 2000).ok());
+      WaitUntil([&] { return oom_finished; });
+      RP_REQUIRE(backends.channelForTest(0)->queuedCommandCount() == 0);
+      oom_client.close();
+    }
 
     int failed_fds[2];
     RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, failed_fds) == 0);

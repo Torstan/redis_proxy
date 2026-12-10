@@ -87,7 +87,10 @@ private:
 
 class BlockPool {
 public:
-  explicit BlockPool(std::size_t block_size);
+  static constexpr std::size_t kDefaultMaxFreeBlocks = 256;
+
+  explicit BlockPool(std::size_t block_size,
+                     std::size_t max_free_blocks = kDefaultMaxFreeBlocks);
   BufferBlock* acquire();
   void recycle(BufferBlock* block);
   std::size_t blockSize() const;
@@ -95,6 +98,7 @@ public:
 
 private:
   std::size_t block_size_;
+  std::size_t max_free_blocks_;
   std::vector<std::unique_ptr<BufferBlock>> free_;
 };
 
@@ -116,11 +120,14 @@ public:
   BufferChain slicePrefix(std::size_t n);
 
 private:
+  void resetLinearized();
+
   BlockPool* pool_;
   std::deque<BufferBlock*> blocks_;
   std::size_t readable_bytes_ = 0;
   std::string linearized_;
   std::size_t linearized_offset_ = 0;
+  std::size_t linearized_bytes_ = 0;
 };
 
 BufferChain MakeBufferChain(BlockPool* pool, std::string_view bytes);
