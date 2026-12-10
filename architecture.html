@@ -247,19 +247,19 @@
           <div class="flow">
             <div class="box"><strong>CoSocket → IoBuffer</strong><span>readSome 把字节读入可写块。半帧留在缓冲区，后续读取继续补齐。</span></div>
             <div class="hop">readableView<b aria-hidden="true">→</b></div>
-            <div class="box"><strong>RespParser → UnpackOne</strong><span>单块提供连续视图，跨块时增量线性化并在清空后释放超大临时缓冲。请求要求非空数组，且元素均为 bulk string。</span></div>
+            <div class="box"><strong>RespParser → UnpackOne</strong><span>单块提供连续视图，跨块时增量线性化并在清空后释放超大临时缓冲。常见扁平命令与标量回复走零 memset 快路径，大数组与嵌套回复回退 UnpackOne。</span></div>
             <div class="hop">slicePrefix<b aria-hidden="true">→</b></div>
-            <div class="box"><strong>BufferChain → CoSocket</strong><span>从输入移走已消费前缀，以引用计数切片交给队列。writeAll 用 writev 写出并处理部分写入。</span></div>
+            <div class="box"><strong>BufferChain → CoSocket</strong><span>从输入移走已消费前缀，内联最多 2 个引用计数切片减少堆分配。单切片直接 write，多切片用 writev 写出并处理部分写入。</span></div>
           </div>
         </div>
         <figcaption><span class="fignum">图 5</span>请求侧提取命令名和参数数量，回复侧按完整 RESP 帧切分，两侧都使用原始帧字节转发。</figcaption>
       </figure>
       <div class="notes">
-        <div><h3>解析上限与调度</h3><p>两侧解析器均限制 bulk 长度、数组元素数和嵌套深度，大数组解析完成后收缩临时槽位。请求侧另有单帧大小限制。每轮解析预算用尽且已有剩余字节时，会话让出调度，再继续处理缓冲区。</p></div>
-        <div><h3>套接字等待与协程通知</h3><p>CoSocket 在非阻塞 I/O 需要等待时使用 libco 的 co_poll。CoroutineSignal 唤醒等输出、等前序回复或等写批次的协程。配置的超时作用于相应套接字等待。</p></div>
+        <div><h3>解析上限与调度</h3><p>两侧解析器均限制 bulk 长度、数组元素数和嵌套深度，大数组解析完成后收缩临时槽位。请求侧另有单帧大小限制，命令规则通过定长 ASCII 哈希表校验。每轮解析预算用尽且已有剩余字节时，会话让出调度，再继续处理缓冲区。</p></div>
+        <div><h3>套接字等待与协程通知</h3><p>CoSocket 在非阻塞 I/O 需要等待时使用 libco 的持久 FdWatcher（避免每轮 poll 探测与滤器增删），ARM64 下采用原生汇编切换上下文。CoroutineSignal 唤醒等输出、等前序回复或等写批次的协程。配置的超时作用于相应套接字等待。</p></div>
         <div><h3>依赖边界</h3><p>cpp_util 的 conn_util 提供端点、套接字工具与 FdNotifier，redis 库提供 RESP 编解码。libco 调度协程。jemalloc 是构建时可选的内存分配器。</p></div>
       </div>
-      <div class="links"><a href="src/resp_parser.cpp">RESP 解析与限制</a><a href="src/buffer.cpp">块与切片</a><a href="src/co_socket.cpp">CoSocket</a><a href="src/coroutine_signal.cpp">CoroutineSignal</a><a href="tests/resp_parser_test.cpp">解析边界用例</a><a href="CMakeLists.txt">构建依赖</a></div>
+      <div class="links"><a href="src/resp_parser.cpp">RESP 解析与限制</a><a href="src/buffer.cpp">块与切片</a><a href="src/co_socket.cpp">CoSocket</a><a href="src/coroutine_signal.cpp">CoroutineSignal</a><a href="tests/resp_parser_test.cpp">解析边界用例</a><a href="DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化">热路径优化 D010</a><a href="CMakeLists.txt">构建依赖</a></div>
     </section>
     <section class="section" id="benchmark" aria-labelledby="benchmark-title">
       <h2 id="benchmark-title">固定速率压测客户端</h2>

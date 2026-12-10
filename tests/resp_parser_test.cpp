@@ -228,6 +228,44 @@ int main() {
     RP_REQUIRE(allocated_bytes < 2 * 1024 * 1024);
   }
 
+  // Fast-path scalar replies and peekFrameView edge cases match RESP2 limits.
+  {
+    redis_proxy::RespParser fast_parser;
+    fast_parser.setLimits(8, 4, 2, 16);
+    redis_proxy::IoBuffer buf(&pool);
+    redis_proxy::BufferChain out;
+    std::size_t consumed = 0;
+
+    buf.append("+OK\r\n-ERR x\r\n:42\r\n$-1\r\n$3\r\nabc\r\n");
+    for (const char* expected : {"+OK\r\n", "-ERR x\r\n", ":42\r\n", "$-1\r\n", "$3\r\nabc\r\n"}) {
+      RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) ==
+                 redis_proxy::ParseStatus::kOk);
+      RequireEqual(out.toStringForTest(), expected);
+    }
+    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) ==
+               redis_proxy::ParseStatus::kNeedMore);
+
+    // Bulk reply exceeding max_bulk_bytes or bad trailer must error.
+    buf.append("$9\r\n123456789\r\n");
+    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) ==
+               redis_proxy::ParseStatus::kError);
+    buf.clear();
+    buf.append("$2\r\nabXX");
+    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) ==
+               redis_proxy::ParseStatus::kError);
+    buf.clear();
+    buf.append(":12a\r\n");
+    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) ==
+               redis_proxy::ParseStatus::kError);
+    buf.clear();
+
+    // Non-bulk element in command array must still be rejected.
+    buf.append("*2\r\n$3\r\nGET\r\n:1\r\n");
+    redis_proxy::RespFrameView view;
+    RP_REQUIRE(fast_parser.peekFrameView(buf, 0, &view) ==
+               redis_proxy::ParseStatus::kError);
+  }
+
   std::cout << "resp_parser_test passed\n";
   return 0;
 }

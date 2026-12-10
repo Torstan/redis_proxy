@@ -113,3 +113,32 @@
 在同一应答端给连接读取路径加计数器后，965,108 个成功 GET 对应 965,108 次有数据的 `recv` 和 965,108 次返回 `EAGAIN` 的 `recv`。每次完整回复后，当前读循环会再探测一次套接字。[连接读取路径](proxy-benchmark/connection.cpp)
 
 **独立复核**　Codex（rate_review）核对了并发领取、截止与中断、有限 SET 的首字节和排空、阶段通知的生命周期，以及原始 Redis 和应答端计数。低速舍入和输出受阻时中断的反例已修正并通过复测。
+
+## D010 libco 原生 ARM64 切换、持久 FdWatcher 与双端热路径优化
+
+**状态**　已采纳。2026-12-10 经用户确认采用方案 B，保留 `redis_proxy` Worker 的 libco 协程架构，一并优化 `/Users/ginobili/code/self/libco`（同步至 `thirdparty/libco`）、`redis_proxy` 与 `proxy-benchmark`。
+
+**背景与采样证据**　在 macOS arm64（Apple M5 Max, Release, 关闭 jemalloc）复现 `proxy-benchmark`（4 线程、100 连接、depth 1、目标 300 万 GET/s）→ `redis_proxy`（4 Worker × 2 后端连接）→ `redis-server`（10 万 16B 键/值）时，采样显示 `redis_proxy` 占 245.8% CPU（111.7k GET/s，21.9 µs/GET，RSS 71 MB），其中 82% 耗时来自 `co_poll` 与 ucontext 切换：`::poll(..., 0)` 50.0%、POSIX `swapcontext`（`sigprocmask`+`__sigaltstack`+`__getrlimit`）14.0%、每次等待的 `kevent(EV_ADD/DEL)` 与哈希节点分配 11.8%、短读后多余 `read -> EAGAIN` ~6.2%；用户态另含 `UnpackOne` 每帧 3 KiB `memset`、`CommandRules::normalize` + `__toupper` 拷贝和 `BufferChain` 堆分配。`proxy-benchmark` 占 105.9% CPU（9.40 µs/GET），存在每轮 4 次全量 O(N) 连接扫描、每请求 ~9 次 `Clock::now()`、单缓冲走 `writev`/`recv` 与 `TokenBucket::retired_` 缓存行伪共享。
+
+**决定**
+1. **`libco`**：在 ARM64 启用汇编 `coctx_swap`（保存 `x19`–`x30`、`sp`、`d8`–`d15`）替代 `swapcontext`；新增持久注册接口 `co::FdWatcher`（底层 `EpollCtx::watchAttach/watchUpdate/watchDetach`，macOS 批提交 `kevent` 变更并按需懒禁用未等待方向的过滤器）。
+2. **`redis_proxy`**：`CoSocket` 和 `Worker` 通知等待改用 `co::FdWatcher`，短读（`n < writable`）后下次等待优先挂起以省去 `read -> EAGAIN`，单切片直走 `::write`；`BufferChain` 内联 2 个 `BufferSlice`、`IoBuffer::consume` 原地复用单热块；`RespParser` 对常见扁平命令（`argc <= 64`）与标量回复走零 `memset` 快路径并保留 `UnpackOne` 兜底；`CommandRules::validate` 改用 512 槽定长 ASCII 哈希表。
+3. **`proxy-benchmark`**：`WorkerPoll::wait` 返回就绪连接索引、`poll.set` 仅在 fd/events 变化时更新、引入 O(1) 空闲连接环形队列与懒超时扫描；收敛 `Clock::now()` 至每批次最多 2 次；单片段写改走 `::write`、读改走 `::read`、`Workload::frame` 原地覆写键区、`Connection` 内联单槽 `Starts`；`TokenBucket::retired_` 按 128 字节对齐隔离缓存行。
+
+**取舍与替代方案**　曾对比方案 A（将 `redis_proxy` Worker 改为无协程的直接事件循环，不改 `libco`）。用户选择方案 B 以保留协程模型并让 `libco` 本身获得原生 ARM64 切换和持久监听能力。代价是每连接仍保留 libco 协程栈，但 ARM64 原生切换使 100 连接常驻 RSS 从 71 MB 降至 17 MB；若未来需要单机数万并发连接，可再评估是否引入无栈状态机或更小协程栈。
+
+**同机实测对照**（Apple M5 Max, macOS arm64, Release, `REDIS_PROXY_USE_JEMALLOC=OFF`, 独占临时 Redis 预填 10 万个 16B 键/值, 100 连接, 目标 300 万 GET/s，失败均为 0，Redis `INFO commandstats` 计数与客户端成功数完全一致）：
+
+| 场景 | 吞吐 (GET/s) | `redis_proxy` CPU / 单 GET | `proxy-benchmark` CPU / 单 GET | `redis-server` CPU | avg / p99 延迟 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 经代理 4w/2b + 4t, depth 1（旧） | 111,733 | 245.8% (21.9 µs, 71 MB) | 105.9% (9.40 µs) | 22.0% | 0.88 / 1.50 ms |
+| 经代理 4w/2b + 4t, depth 1（新） | **151,551** (+35.6%) | **209.1%** (13.8 µs, 17 MB) | **133.0%** (8.78 µs) | 74.3% | **0.65 / 0.87 ms** |
+| 经代理 1w/1b + 1t, depth 1（新） | **266,819** | **100.1%** (3.75 µs, 12 MB) | **94.4%** (3.54 µs) | **12.3%** | **0.35 / 0.43 ms** |
+| 经代理 1w/1b + 4t, depth 1（新） | **276,075** | **99.6%** (3.61 µs, 12 MB) | **169.3%** (6.13 µs) | **12.0%** | **0.36 / 0.48 ms** |
+| 直连 Redis + 1t, depth 1（新） | 266,798 | — | 92.6% (3.47 µs) | 99.3% | 0.34 / 0.50 ms |
+| 直连 Redis + 4t, depth 1（新） | 271,658 | — | 177.9% (6.55 µs) | 98.9% | 0.36 / 0.56 ms |
+| 经代理 4w/2b + 4t, depth 64（新） | **3,000,000** (0 丢弃) | **272.7%** (0.91 µs, 21 MB) | **214.6%** (0.72 µs) | 98.8% | **0.62 / 0.92 ms** |
+
+优化后 `sample` 采样中，`redis_proxy` 的 `poll`（5204 → 0）、`swapcontext`（1461 → 0）、`kevent(ADD/DEL)`（1230 → 0）全部归零，用户态总占比降至 ~2.4%，剩余 CPU 97%+ 为内核 TCP `read`/`write`/`kevent`。同机 100 条 depth 1 连接下，`1w/1b` 单 Worker 在单个 `kqueue` 内自然合批后吞吐达到 276k GET/s（超过直连单 Redis 的 271k GET/s），`redis_proxy` 单 GET CPU 降至 3.61 µs，同时将 `redis-server` CPU 压低至 12.0%。`4w/2b` 在 100 条 depth 1 连接下因后端分散至 8 条连接且 4 线程更频繁唤醒 `kevent`，单 GET 内核开销高于 `1w/1b`。
+
+**独立复核**　独立只读审查者（[Independent Code Reviewer](conversation://100e4174-037b-44a6-9274-d019bd121d10)）核对了 `libco` ARM64 汇编上下文切换与 `FdWatcher`、`redis_proxy` I/O/解析/规则/缓冲，以及 `proxy-benchmark` 事件循环与写分片。首轮检出的两项阻断缺陷（`FdWatcher` 挂起析构 UAF、`WorkerPoll` 关闭 fd 时未清理 `changes_`）及边界建议均已修复并复测通过，最终结论：Approve，待修复项为零。

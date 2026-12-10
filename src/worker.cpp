@@ -73,11 +73,11 @@ void Worker::run() {
   if (!fd_notifier_.valid()) return;
   backend_pool_->start();
   co::schedule(co::make_task([this]() {
+    co::FdWatcher notifier_watcher;
     while (true) {
       reapFds();
       reapSessions();
-      pollfd pfd{fd_notifier_.readFd(), POLLIN | POLLERR | POLLHUP, 0};
-      const int ret = co::co_poll(&pfd, 1, -1);
+      const int ret = notifier_watcher.waitRead(fd_notifier_.readFd(), -1);
       if (ret > 0) {
         (void)fd_notifier_.drain();
       }

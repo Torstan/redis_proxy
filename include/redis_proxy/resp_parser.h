@@ -19,6 +19,12 @@ struct RespFrameInfo {
   std::size_t argc = 0;
 };
 
+struct RespFrameView {
+  std::size_t consumed = 0;
+  std::string_view command_name;
+  std::size_t argc = 0;
+};
+
 class RespParser {
 public:
   RespParser();
@@ -29,6 +35,8 @@ public:
                      std::numeric_limits<std::size_t>::max());
   ParseStatus peekFrame(IoBuffer& input, std::size_t offset,
                         RespFrameInfo* out);
+  ParseStatus peekFrameView(IoBuffer& input, std::size_t offset,
+                            RespFrameView* out);
   ParseStatus nextReplyFrame(IoBuffer& input, BufferChain* out,
                              std::size_t* consumed);
 
@@ -40,8 +48,6 @@ private:
   redis::RespResult unpack(std::string_view input);
   void shrinkScratch();
   ParseStatus convert(redis::RespStatus status) const;
-  bool extractCommandInfo(const redis::RespValue& value,
-                          RespFrameInfo* out) const;
 };
 
 }  // namespace redis_proxy

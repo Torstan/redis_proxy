@@ -149,14 +149,18 @@ void BackendChannel::writerLoop() {
 }
 
 void BackendChannel::readerLoop() {
+  bool wait_before_read = false;
   while (isHealthy()) {
-    Status st = socket_.readSome(&redis_in_, config_.read_timeout_ms);
+    bool filled = false;
+    Status st = socket_.readSome(&redis_in_, config_.read_timeout_ms,
+                                 wait_before_read, &filled);
     if (!isHealthy()) break;
     if (!st.ok()) {
       failConnection(st);
       break;
     }
-    while (isHealthy()) {
+    wait_before_read = !filled;
+    while (isHealthy() && redis_in_.readableBytes() > 0) {
       BufferChain reply;
       std::size_t consumed = 0;
       auto ps = reply_parser_.nextReplyFrame(redis_in_, &reply, &consumed);

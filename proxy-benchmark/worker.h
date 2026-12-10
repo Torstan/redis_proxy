@@ -43,17 +43,25 @@ public:
 private:
   class WorkerPoll;
   void run();
-  void claim(Time through, Count capacity);
-  Count dispatch(Count permits);
+  void markIdle(std::size_t index);
+  std::size_t popIdle();
+  void claim(Time through, Count capacity, Time now);
+  Count dispatch(Count permits, Time send_now);
   RunState& run_;
   Timeline stats_;
   std::vector<std::unique_ptr<Connection>> connections_;
   std::unique_ptr<WorkerPoll> poll_;
   std::vector<std::string> frame_heads_;
+  std::vector<std::size_t> idle_ring_;
+  std::vector<std::uint8_t> in_idle_;
+  std::size_t idle_head_ = 0, idle_tail_ = 0, idle_count_ = 0;
   std::mt19937_64 get_rng_;
-  std::size_t cursor_ = 0;
+  const std::size_t pipeline_len_;
+  const std::chrono::milliseconds timeout_;
   const bool single_pass_set_;
   std::size_t next_set_key_ = 0, set_end_ = 0;
+  Time earliest_check_ = Time::min();
+  bool need_full_scan_ = true;
   std::atomic<bool> ready_{false}, drained_{false}, failed_{false};
   std::string error_;
   std::thread thread_;

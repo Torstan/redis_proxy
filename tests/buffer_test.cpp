@@ -116,6 +116,37 @@ int main() {
     RP_REQUIRE(stream.readableView().empty());
   }
 
+  // BufferChain inline (<=2) and overflow (>2) slices preserve exact content across moves.
+  {
+    redis_proxy::BlockPool chain_pool(8);
+    redis_proxy::BufferChain c1 = redis_proxy::MakeBufferChain(&chain_pool, "12345678abcdefghXYZ");
+    RP_REQUIRE(c1.sliceCount() == 3);
+    RequireEqual(c1.toStringForTest(), "12345678abcdefghXYZ");
+    redis_proxy::BufferChain c2 = redis_proxy::MakeBufferChain(&chain_pool, "ok");
+    RP_REQUIRE(c2.sliceCount() == 1);
+    c2 = std::move(c1);
+    RP_REQUIRE(c1.empty() && c1.sliceCount() == 0);
+    RP_REQUIRE(c2.sliceCount() == 3);
+    RequireEqual(c2.toStringForTest(), "12345678abcdefghXYZ");
+    redis_proxy::BufferChain c3 = redis_proxy::MakeBufferChain(&chain_pool, "a");
+    c2 = std::move(c3);
+    RP_REQUIRE(c2.sliceCount() == 1);
+    RequireEqual(c2.toStringForTest(), "a");
+  }
+
+  // IoBuffer reuses a single hot block in-place when refcount == 1.
+  {
+    redis_proxy::BlockPool hot_pool(8192);
+    redis_proxy::IoBuffer hot(&hot_pool);
+    hot.append("hello");
+    hot.consume(5);
+    RP_REQUIRE(hot.readableBytes() == 0);
+    std::size_t writable = 0;
+    hot.reserveWritable(&writable);
+    RP_REQUIRE(writable == 8192);
+    RP_REQUIRE(hot_pool.freeCountForTest() == 0);
+  }
+
   std::cout << "buffer_test passed\n";
   return 0;
 }

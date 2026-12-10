@@ -30,7 +30,7 @@ macOS 压测线程用一个 kqueue 持续监听本线程的客户端套接字，
 
 ## 代码边界与命令策略
 
-- 代理实现放在 `src/`，对应头文件放在 `include/redis_proxy/`。保持 `redis_proxy` 命名空间、头文件引用风格和已有类边界。[Buffer](src/buffer.cpp) 管理块池与切片，[CoSocket](src/co_socket.cpp) 封装套接字 I/O，[CoroutineSignal](src/coroutine_signal.cpp) 协调同一 Worker 的协程。
+- 代理实现放在 `src/`，对应头文件放在 `include/redis_proxy/`。保持 `redis_proxy` 命名空间、头文件引用风格和已有类边界。[Buffer](src/buffer.cpp) 管理块池与切片（`BufferChain` 内联 2 个切片并在单热块清空时原地复用），[CoSocket](src/co_socket.cpp) 封装套接字 I/O（经 `libco` 持久 `FdWatcher` 等待读写，单切片直走 `write`），[CoroutineSignal](src/coroutine_signal.cpp) 协调同一 Worker 的协程。[性能优化决策 D010](DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化)
 - `thirdparty/cpp_util/conn_util` 提供通用的 Endpoint、套接字工具和 FdNotifier，`thirdparty/cpp_util/redis` 提供 RESP 编解码，`thirdparty/libco` 提供协程运行时。将命令、会话和路由策略留在代理层。除用户明确要求，保留子模块内容和版本。依赖及可选 jemalloc 的接入见 [CMakeLists.txt](CMakeLists.txt)。
 - 命令采用显式白名单，未知命令默认拒绝。新增允许命令只在 [CommandRules::Default()](src/command_rules.cpp) 登记参数数量范围（含命令名）与读写属性，并补充 [命令规则测试](tests/command_rules_test.cpp)。命令选项及数据语义由 Redis 校验。危险、阻塞、事务、Pub/Sub、脚本、认证、管理、模块、集群与复制命令默认拒绝。改用黑名单或外部配置须先更新设计并取得确认。
 

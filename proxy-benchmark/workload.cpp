@@ -140,7 +140,11 @@ std::size_t Workload::frameBytes() const {
 Workload::Frame Workload::frame(std::size_t id, std::string& scratch) const {
   std::string_view head = head_;
   if (id) {
-    scratch = head_;
+    if (scratch.size() != head_.size()) {
+      scratch = head_;
+    } else if (options_.key_size) {
+      std::memset(scratch.data() + key_offset_, '0', options_.key_size);
+    }
     encodeId(scratch.data() + key_offset_, id);
     head = scratch;
   }

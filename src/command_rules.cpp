@@ -2,11 +2,24 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <limits>
 
 namespace redis_proxy {
 namespace {
 constexpr std::size_t kMaxArgc = std::numeric_limits<std::size_t>::max();
+
+uint32_t HashUpperAscii(std::string_view command, char* out) noexcept {
+  uint32_t h = 2166136261u;
+  for (std::size_t i = 0; i < command.size(); ++i) {
+    unsigned char c = static_cast<unsigned char>(command[i]);
+    if (c >= 'a' && c <= 'z') c = static_cast<unsigned char>(c - ('a' - 'A'));
+    out[i] = static_cast<char>(c);
+    h ^= c;
+    h *= 16777619u;
+  }
+  return h;
+}
 }  // namespace
 
 std::string CommandRules::normalize(std::string_view command) {
@@ -17,14 +30,39 @@ std::string CommandRules::normalize(std::string_view command) {
   return out;
 }
 
+void CommandRules::insertFast(const std::string& upper,
+                              const CommandRule& rule) {
+  if (upper.empty() || upper.size() > kFastKeyMax) return;
+  char buf[kFastKeyMax];
+  const uint32_t h = HashUpperAscii(upper, buf);
+  std::size_t idx = h & (kFastTableSize - 1);
+  for (std::size_t probe = 0; probe < kFastTableSize; ++probe) {
+    FastSlot& slot = fast_table_[idx];
+    if (slot.len == 0 || (slot.len == upper.size() &&
+                          std::memcmp(slot.name, buf, upper.size()) == 0)) {
+      std::memcpy(slot.name, buf, upper.size());
+      slot.len = static_cast<uint8_t>(upper.size());
+      slot.rule = rule;
+      return;
+    }
+    idx = (idx + 1) & (kFastTableSize - 1);
+  }
+  fast_overflow_ = true;
+}
+
 void CommandRules::allow(std::string_view command, std::size_t min_argc,
                          std::size_t max_argc, bool read, bool write) {
-  rules_[normalize(command)] =
-      CommandRule{true, min_argc, max_argc, read, write, false};
+  const std::string upper = normalize(command);
+  const CommandRule rule{true, min_argc, max_argc, read, write, false};
+  rules_[upper] = rule;
+  insertFast(upper, rule);
 }
 
 void CommandRules::deny(std::string_view command) {
-  rules_[normalize(command)] = CommandRule{false, 0, 0, false, false, true};
+  const std::string upper = normalize(command);
+  const CommandRule rule{false, 0, 0, false, false, true};
+  rules_[upper] = rule;
+  insertFast(upper, rule);
 }
 
 CommandRules CommandRules::Default() {
@@ -180,11 +218,29 @@ CommandRules CommandRules::Default() {
 
 Status CommandRules::validate(std::string_view command,
                               std::size_t argc) const {
-  const auto it = rules_.find(normalize(command));
-  if (it == rules_.end()) {
+  const CommandRule* found = nullptr;
+  if (!fast_overflow_ && !command.empty() && command.size() <= kFastKeyMax) {
+    char buf[kFastKeyMax];
+    const uint32_t h = HashUpperAscii(command, buf);
+    std::size_t idx = h & (kFastTableSize - 1);
+    for (std::size_t probe = 0; probe < kFastTableSize; ++probe) {
+      const FastSlot& slot = fast_table_[idx];
+      if (slot.len == 0) break;
+      if (slot.len == command.size() &&
+          std::memcmp(slot.name, buf, command.size()) == 0) {
+        found = &slot.rule;
+        break;
+      }
+      idx = (idx + 1) & (kFastTableSize - 1);
+    }
+  } else {
+    const auto it = rules_.find(normalize(command));
+    if (it != rules_.end()) found = &it->second;
+  }
+  if (!found) {
     return Status::ProtocolError("ERR proxy rejected unknown command");
   }
-  const CommandRule& rule = it->second;
+  const CommandRule& rule = *found;
   if (!rule.allowed || rule.dangerous) {
     return Status::ProtocolError("ERR proxy rejected command");
   }
@@ -196,7 +252,9 @@ Status CommandRules::validate(std::string_view command,
 
 void CommandRules::setRuleForTest(std::string_view command,
                                   const CommandRule& rule) {
-  rules_[normalize(command)] = rule;
+  const std::string upper = normalize(command);
+  rules_[upper] = rule;
+  insertFast(upper, rule);
 }
 
 }  // namespace redis_proxy

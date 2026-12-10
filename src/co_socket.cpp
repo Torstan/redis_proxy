@@ -17,10 +17,10 @@ constexpr int kWriteVectors = 64;
 
 int AppendVectors(iovec* out, int room, const BufferChain& chain,
                   std::size_t index, std::size_t offset) {
-  const auto& slices = chain.slices();
+  const std::size_t total = chain.sliceCount();
   int used = 0;
-  for (; index < slices.size() && used < room; ++index) {
-    const auto& slice = slices[index];
+  for (; index < total && used < room; ++index) {
+    const auto& slice = chain.sliceAt(index);
     const auto size = slice.size();
     if (size > offset) {
       out[used++] = {const_cast<char*>(slice.data() + offset), size - offset};
@@ -34,9 +34,15 @@ Status WriteOnce(int fd, const iovec* vec, int count, std::size_t* written) {
   *written = 0;
   if (count == 0) return Status::Ok();
   ssize_t n;
-  do {
-    n = ::writev(fd, vec, count);
-  } while (n < 0 && errno == EINTR);
+  if (count == 1) {
+    do {
+      n = ::write(fd, vec[0].iov_base, vec[0].iov_len);
+    } while (n < 0 && errno == EINTR);
+  } else {
+    do {
+      n = ::writev(fd, vec, count);
+    } while (n < 0 && errno == EINTR);
+  }
   if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return Status::Ok();
   if (n <= 0) return Status::IoError(n == 0 ? "zero write" : std::strerror(errno));
   *written = static_cast<std::size_t>(n);
@@ -49,19 +55,23 @@ CoSocket::CoSocket(int fd) : fd_(fd) {}
 
 CoSocket::~CoSocket() { close(); }
 
-CoSocket::CoSocket(CoSocket&& other) noexcept : fd_(other.release()) {}
+CoSocket::CoSocket(CoSocket&& other) noexcept
+    : fd_(other.fd_), watcher_(std::move(other.watcher_)) {
+  other.fd_ = -1;
+}
 
 CoSocket& CoSocket::operator=(CoSocket&& other) noexcept {
   if (this != &other) {
     close();
-    fd_ = other.release();
+    fd_ = other.fd_;
+    watcher_ = std::move(other.watcher_);
+    other.fd_ = -1;
   }
   return *this;
 }
 
-int CoSocket::fd() const { return fd_; }
-
 int CoSocket::release() {
+  watcher_.detach();
   int fd = fd_;
   fd_ = -1;
   return fd;
@@ -73,6 +83,7 @@ void CoSocket::reset(int fd) {
 }
 
 void CoSocket::close() {
+  watcher_.detach();
   if (fd_ >= 0) {
     ::close(fd_);
     fd_ = -1;
@@ -81,10 +92,12 @@ void CoSocket::close() {
 
 void CoSocket::shutdown() {
   if (fd_ >= 0) ::shutdown(fd_, SHUT_RDWR);
+  watcher_.cancel();
 }
 
 void CoSocket::shutdownRead() {
   if (fd_ >= 0) ::shutdown(fd_, SHUT_RD);
+  watcher_.cancelRead();
 }
 
 Status CoSocket::connectTo(const Endpoint& endpoint, int timeout_ms) {
@@ -99,9 +112,8 @@ Status CoSocket::connectTo(const Endpoint& endpoint, int timeout_ms) {
   if (errno != EINPROGRESS && errno != EAGAIN && errno != EINTR) {
     return Status::IoError(std::strerror(errno));
   }
-  pollfd pfd{fd_, POLLOUT | POLLERR | POLLHUP, 0};
   do {
-    ret = co::co_poll(&pfd, 1, timeout_ms);
+    ret = watcher_.waitWrite(fd_, timeout_ms);
   } while (ret < 0 && errno == EINTR);
   if (ret <= 0) {
     return Status::IoError("connect timeout");
@@ -114,8 +126,19 @@ Status CoSocket::connectTo(const Endpoint& endpoint, int timeout_ms) {
   return Status::Ok();
 }
 
-Status CoSocket::readSome(IoBuffer* out, int timeout_ms) {
+Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first,
+                          bool* filled) {
+  if (filled) *filled = false;
+  bool should_wait = wait_first;
   for (;;) {
+    if (should_wait) {
+      const int ret = watcher_.waitRead(fd_, timeout_ms);
+      if (ret < 0 && errno == EINTR) continue;
+      if (ret <= 0) {
+        return Status::IoError("read timeout");
+      }
+      should_wait = false;
+    }
     std::size_t writable = 0;
     char* dst = out->reserveWritable(&writable);
     ssize_t n;
@@ -124,18 +147,14 @@ Status CoSocket::readSome(IoBuffer* out, int timeout_ms) {
     } while (n < 0 && errno == EINTR);
     if (n > 0) {
       out->commitWrite(static_cast<std::size_t>(n));
+      if (filled) *filled = (static_cast<std::size_t>(n) == writable);
       return Status::Ok();
     }
     if (n == 0) {
       return Status::Closed("peer closed");
     }
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-      pollfd pfd{fd_, POLLIN | POLLERR | POLLHUP, 0};
-      const int ret = co::co_poll(&pfd, 1, timeout_ms);
-      if (ret < 0 && errno == EINTR) continue;
-      if (ret <= 0) {
-        return Status::IoError("read timeout");
-      }
+      should_wait = true;
       continue;
     }
     return Status::IoError(std::strerror(errno));
@@ -155,11 +174,13 @@ Status CoSocket::tryWrite(const BufferChain* const* chains, std::size_t count, s
 }
 
 Status CoSocket::writeRemaining(const BufferChain& chain, std::size_t offset, int timeout_ms) {
-  const auto& slices = chain.slices();
+  const std::size_t total = chain.sliceCount();
   std::size_t index = 0;
-  while (index < slices.size()) {
-    if (offset >= slices[index].size()) {
-      offset -= slices[index++].size();
+  while (index < total) {
+    const std::size_t slice_size = chain.sliceAt(index).size();
+    if (offset >= slice_size) {
+      offset -= slice_size;
+      ++index;
       continue;
     }
     iovec vec[kWriteVectors];
@@ -171,8 +192,7 @@ Status CoSocket::writeRemaining(const BufferChain& chain, std::size_t offset, in
       offset += n;
       continue;
     }
-    pollfd pfd{fd_, POLLOUT | POLLERR | POLLHUP, 0};
-    const int ret = co::co_poll(&pfd, 1, timeout_ms);
+    const int ret = watcher_.waitWrite(fd_, timeout_ms);
     if (ret < 0 && errno == EINTR) continue;
     if (ret <= 0) return Status::IoError("write timeout");
   }

@@ -113,11 +113,24 @@ std::size_t BufferSlice::size() const { return length_; }
 bool BufferSlice::empty() const { return length_ == 0; }
 
 BufferChain::BufferChain(BufferChain&& other) noexcept
-    : slices_(std::move(other.slices_)), total_(std::exchange(other.total_, 0)) {}
+    : inline_count_(std::exchange(other.inline_count_, 0)),
+      overflow_(std::move(other.overflow_)),
+      total_(std::exchange(other.total_, 0)) {
+  for (std::size_t i = 0; i < inline_count_; ++i) {
+    inline_[i] = std::move(other.inline_[i]);
+  }
+}
 
 BufferChain& BufferChain::operator=(BufferChain&& other) noexcept {
   if (this != &other) {
-    slices_ = std::move(other.slices_);
+    for (std::size_t i = 0; i < inline_count_; ++i) {
+      inline_[i] = BufferSlice();
+    }
+    inline_count_ = std::exchange(other.inline_count_, 0);
+    for (std::size_t i = 0; i < inline_count_; ++i) {
+      inline_[i] = std::move(other.inline_[i]);
+    }
+    overflow_ = std::move(other.overflow_);
     total_ = std::exchange(other.total_, 0);
   }
   return *this;
@@ -125,14 +138,22 @@ BufferChain& BufferChain::operator=(BufferChain&& other) noexcept {
 
 void BufferChain::append(BufferSlice slice) {
   total_ += slice.size();
-  slices_.push_back(std::move(slice));
+  if (inline_count_ < kInlineSlices) {
+    inline_[inline_count_++] = std::move(slice);
+  } else {
+    overflow_.push_back(std::move(slice));
+  }
 }
 
 void BufferChain::appendChain(BufferChain&& chain) {
-  for (auto& slice : chain.slices_) {
+  for (std::size_t i = 0; i < chain.inline_count_; ++i) {
+    append(std::move(chain.inline_[i]));
+  }
+  chain.inline_count_ = 0;
+  for (auto& slice : chain.overflow_) {
     append(std::move(slice));
   }
-  chain.slices_.clear();
+  chain.overflow_.clear();
   chain.total_ = 0;
 }
 
@@ -140,12 +161,20 @@ std::size_t BufferChain::size() const { return total_; }
 
 bool BufferChain::empty() const { return total_ == 0; }
 
-const std::vector<BufferSlice>& BufferChain::slices() const { return slices_; }
+std::size_t BufferChain::sliceCount() const {
+  return inline_count_ + overflow_.size();
+}
+
+const BufferSlice& BufferChain::sliceAt(std::size_t index) const {
+  return index < kInlineSlices ? inline_[index] : overflow_[index - kInlineSlices];
+}
 
 std::string BufferChain::toStringForTest() const {
   std::string out;
   out.reserve(total_);
-  for (const auto& slice : slices_) {
+  const std::size_t count = sliceCount();
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto& slice = sliceAt(i);
     if (!slice.empty()) {
       out.append(slice.data(), slice.size());
     }
@@ -250,6 +279,15 @@ void IoBuffer::consume(std::size_t n) {
     block->consume(take);
     n -= take;
     if (block->size() == 0) {
+      if (blocks_.size() == 1) {
+        if (block->refcount() == 1) {
+          block->reset();
+          break;
+        }
+        if (block->writableBytes() >= 4096) {
+          break;
+        }
+      }
       blocks_.pop_front();
       block->release();
     }

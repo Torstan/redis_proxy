@@ -68,6 +68,8 @@ private:
 
 class BufferChain {
 public:
+  static constexpr std::size_t kInlineSlices = 2;
+
   BufferChain() = default;
   BufferChain(const BufferChain&) = default;
   BufferChain& operator=(const BufferChain&) = default;
@@ -77,11 +79,14 @@ public:
   void appendChain(BufferChain&& chain);
   std::size_t size() const;
   bool empty() const;
-  const std::vector<BufferSlice>& slices() const;
+  std::size_t sliceCount() const;
+  const BufferSlice& sliceAt(std::size_t index) const;
   std::string toStringForTest() const;
 
 private:
-  std::vector<BufferSlice> slices_;
+  BufferSlice inline_[kInlineSlices];
+  std::size_t inline_count_ = 0;
+  std::vector<BufferSlice> overflow_;
   std::size_t total_ = 0;
 };
 

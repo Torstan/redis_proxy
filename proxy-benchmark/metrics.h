@@ -34,8 +34,8 @@ private:
   const Count rate_;
   const Time origin_;
   const Count capacity_;
-  // Arrival ordinals at or below this cursor have been granted or dropped.
-  std::atomic<Count> retired_{0};
+  // Isolate the hot atomic cursor on its own cache line (128B on Apple Silicon).
+  alignas(128) std::atomic<Count> retired_{0};
 };
 
 class Histogram {
