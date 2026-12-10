@@ -109,21 +109,7 @@ void measure(const Options& options, const Workload& workload) {
     scheduler.start(run.start);
     run.bucket.emplace(options.qps, run.start);
     run.deadline = run.start + std::chrono::seconds(options.seconds);
-    run.unreserved_set = options.key_count;
     Output output(reports, workers.size() + 1, options.qps);
-    Count surplus = 0;
-    auto accountExpired = [&](Time now, auto expire_fn) {
-      // Once all SET IDs are reserved, later arrivals are outside the finite workload.
-      const bool is_surplus =
-          options.command == Command::Set && run.unreserved_set.load() == 0;
-      const Count expired = expire_fn();
-      if (is_surplus) {
-        surplus += expired;
-        scheduler.advance(now);
-        return;
-      }
-      scheduler.drop(now, expired);
-    };
     auto drained = [&] {
       return std::all_of(workers.begin(), workers.end(), [](auto& w) { return w->drained(); });
     };
@@ -134,10 +120,10 @@ void measure(const Options& options, const Workload& workload) {
       const auto now = Clock::now();
       const auto cutoff = run.cutoff();
       stop = std::min(now, cutoff);
-      accountExpired(now, [&] { return run.bucket->acquire(stop, 0).dropped; });
+      scheduler.drop(now, run.bucket->acquire(stop, 0).dropped);
       output.print(run.start, now, false);
       checkWorkers(workers);
-      if (now >= cutoff || (options.command == Command::Set && drained())) break;
+      if (now >= cutoff) break;
       std::this_thread::sleep_until(std::min(now + TokenBucket::burstWindow, cutoff));
     }
 
@@ -145,20 +131,22 @@ void measure(const Options& options, const Workload& workload) {
     while (!drained()) {
       checkWorkers(workers);
       const auto now = Clock::now();
-      accountExpired(now, [&] {
-        return now - stop >= TokenBucket::burstWindow ? run.bucket->discardThrough(stop) : 0;
-      });
+      if (now - stop >= TokenBucket::burstWindow) {
+        scheduler.drop(now, run.bucket->discardThrough(stop));
+      } else {
+        scheduler.advance(now);
+      }
       output.print(run.start, now, false);
       std::this_thread::sleep_for(1ms);
     }
-    accountExpired(Clock::now(), [&] { return run.bucket->discardThrough(stop); });
+    scheduler.drop(Clock::now(), run.bucket->discardThrough(stop));
     run.finish = Clock::now();
     enter(Stage::Finish);
     scheduler.close(run.finish);
     for (auto& worker : workers) worker->join();
     checkWorkers(workers);
     output.print(run.start, run.finish, true);
-    output.summary(run.bucket->planned() - surplus);
+    output.summary(run.bucket->planned());
   } catch (...) {
     enter(Stage::Abort);
     throw;

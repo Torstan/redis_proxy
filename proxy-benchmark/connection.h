@@ -26,7 +26,7 @@ public:
   Time nextCheck(bool allow_connect) const;
   void tick(Time now, bool allow_connect, Timeline& stats);
   void onEvents(short revents, Time now, Timeline& stats);
-  size_t send(size_t permits, size_t first_set_key, Time now, std::mt19937_64& get_rng,
+  size_t send(size_t permits, Time now, std::mt19937_64& rng,
               Timeline& stats, std::vector<std::string>& frame_heads);
 
 private:
@@ -48,12 +48,11 @@ private:
   Starts front_start_{};
   std::deque<Starts> starts_;
   size_t outstanding_ = 0;
-  size_t partial_key_ = 0;
+  size_t partial_seed_ = 0;
   size_t partial_offset_ = 0;
-  std::uint64_t get_bulk_left_ = 0;
-  std::uint64_t custom_items_left_ = 0;
-  std::uint64_t custom_bulk_left_ = 0;
-  bool custom_reply_error_ = false;
+  std::uint64_t reply_items_left_ = 0;
+  std::uint64_t reply_bulk_left_ = 0;
+  bool reply_error_ = false;
   std::string incomplete_reply_;
 
   void pushStarts(Time at, size_t count);

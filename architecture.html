@@ -267,12 +267,12 @@
       <figure><div class="stage"><div class="flow">
         <div class="box"><strong>共享原子令牌桶</strong><span>全部连接就绪后按全局 QPS 计时，桶容量为 5 ms 的目标请求量，向上取整。一次原子更新结算过期和本批领取的份额。</span></div>
         <div class="hop">按空闲容量领取<b aria-hidden="true">←</b></div>
-        <div class="box"><strong>I/O 工作线程</strong><span>macOS 用 kqueue 持续监听套接字且不链接 libco hook，多线程全在途小批时启用受 wake_at 裁剪的自适应合并；其他平台用 libco 等待就绪。空闲连接每批默认发一条命令。GET 均匀随机选键，SET 引用共享随机值切片。每条请求按 FIFO 计时，整批回复收齐后连接可再次发包。</span></div>
+        <div class="box"><strong>I/O 工作线程</strong><span>macOS 用 kqueue 持续监听套接字且不链接 libco hook，多线程全在途小批时启用受 wake_at 裁剪的自适应合并；其他平台用 libco 等待就绪。空闲连接每批默认发一条命令，--cmd 模板按 64 位种子替换随机占位符（无占位符零拷贝复用）。回复端以 O(1) 内存流式消费任意 RESP2 帧并按 FIFO 计时，整批收齐后连接可再次发包。</span></div>
         <div class="hop">RESP2<b aria-hidden="true">⇄</b></div>
-        <div class="box"><strong>代理或 Redis</strong><span>直接执行所选命令。SET 写入或覆盖并保留数据，GET 返回所选键的字符串或缺键的 nil。</span></div>
+        <div class="box"><strong>代理或 Redis</strong><span>直接执行 --cmd 所指定的 RESP2 命令（如 PING、GET、SET、HMSET、HGETALL）。任意非错误 RESP2 回复计成功，顶层 - 错误计入 reply_errors。</span></div>
       </div></div>
-      <figcaption>主线程管理开始、停止和排空，结算未领取的额度，合并各线程的同秒计数和时延直方图。SET 只为尚待发送的编号计入计划量。工作线程用套接字事件和下一枚令牌的到期时间安排收发。</figcaption></figure>
-      <div class="links"><a href="proxy-benchmark/main.cpp">运行阶段与输出</a><a href="proxy-benchmark/workload.cpp">键与值</a><a href="proxy-benchmark/worker.cpp">工作线程与事件等待</a><a href="proxy-benchmark/connection.cpp">连接收发</a><a href="proxy-benchmark/metrics.cpp">令牌桶与统计</a><a href="DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度">共享限速决策</a><a href="DECISIONS.md#d007-macos-压测线程持续监听套接字">事件监听决策</a><a href="DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦">批合并与去 hook D011</a><a href="README.md#固定-qps-压测">命令行契约</a></div>
+      <figcaption>主线程管理开始、停止和排空，结算未领取的额度，合并各线程的同秒计数和时延直方图。工作线程用套接字事件和下一枚令牌的到期时间安排收发。</figcaption></figure>
+      <div class="links"><a href="proxy-benchmark/main.cpp">运行阶段与输出</a><a href="proxy-benchmark/workload.cpp">命令模板与占位符</a><a href="proxy-benchmark/worker.cpp">工作线程与事件等待</a><a href="proxy-benchmark/connection.cpp">连接收发与流式解析</a><a href="proxy-benchmark/metrics.cpp">令牌桶与统计</a><a href="DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度">共享限速决策</a><a href="DECISIONS.md#d007-macos-压测线程持续监听套接字">事件监听决策</a><a href="DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦">批合并与去 hook D011</a><a href="DECISIONS.md#d012-压测客户端统一为---cmd-模板与单一流式回复解析">统一 --cmd D012</a><a href="README.md#固定-qps-压测">命令行契约</a></div>
     </section>
     <footer><div class="links"><a href="AGENTS.md">仓库开发约定</a><a href="README.md">运行、配置与验证契约</a><a href="tests/integration_proxy_test.cpp">真实 Redis 集成用例</a><a href="#overview">返回总图 ↑</a></div></footer>
   </main>

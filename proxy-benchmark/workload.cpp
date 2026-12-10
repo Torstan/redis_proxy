@@ -34,15 +34,6 @@ constexpr std::size_t kValueOffsets = 1U << 20;
 constexpr char kPrintableAlphabet[65] =
     "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-";
 
-void fillRandom(std::string& bytes, std::mt19937_64& rng) {
-  for (std::size_t i = 0; i < bytes.size();) {
-    const auto bits = rng();
-    const auto n = std::min(sizeof(bits), bytes.size() - i);
-    std::memcpy(bytes.data() + i, &bits, n);
-    i += n;
-  }
-}
-
 void fillPrintableRandom(std::string& bytes, std::mt19937_64& rng) {
   for (std::size_t i = 0; i < bytes.size();) {
     auto bits = rng();
@@ -208,7 +199,7 @@ bool buildCustomTemplate(const Options& o, std::string& head,
         expanded.append(tok.data() + pos, tok.size() - pos);
         break;
       }
-      // Handle __rand__int...__ where an internal "__" appears between "rand" and "int".
+      // Handle __rand__int...__ / __rand__str...__ where an internal "__" appears after "rand".
       std::size_t end_marker = close;
       const std::string_view candidate(tok.data() + open + 2, close - (open + 2));
       if (candidate == "rand") {
@@ -253,7 +244,6 @@ bool buildCustomTemplate(const Options& o, std::string& head,
 
 bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
   Options o;
-  bool command_given = false;
   bool cmd_given = false;
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -267,6 +257,8 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
     }
     if (arg == "--max-inflight")
       return fail(error, "--max-inflight was removed. Use --pipeline-len N for batches or omit it for one request per connection.");
+    if (arg == "--command")
+      return fail(error, "--command was removed. Use --cmd TEMPLATE instead (e.g. --cmd 'PING', --cmd 'GET __rand__int__', --cmd 'HGETALL __rand__int__').");
     if (!has_inline_value) {
       if (++i == argc) return fail(error, "missing value for " + arg);
       value = argv[i];
@@ -276,24 +268,12 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
       sockaddr_in address{};
       ok = conn_util::Endpoint::parse(std::string(value), &o.server) &&
            o.server.host() != "*" && o.server.host() != "0" && o.server.toSockAddr(&address);
-    } else if (arg == "--command") {
-      std::string name(value);
-      for (char& c : name) if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
-      if (name == "PING") o.command = Command::Ping;
-      else if (name == "GET") o.command = Command::Get;
-      else if (name == "SET") o.command = Command::Set;
-      else return fail(error, "--command expects PING, GET or SET");
-      command_given = true;
     } else if (arg == "--cmd") {
       o.cmd_template = std::string(value);
-      o.command = Command::Custom;
       cmd_given = true;
     } else if (arg == "--qps") ok = number(value, o.qps);
     else if (arg == "--threads") ok = number(value, o.threads);
     else if (arg == "--clients") ok = number(value, o.clients);
-    else if (arg == "--key-size") ok = number(value, o.key_size, true);
-    else if (arg == "--value-size") ok = number(value, o.value_size, true);
-    else if (arg == "--key-count") ok = number(value, o.key_count);
     else if (arg == "--rand_int_count" || arg == "--rand-int-count") ok = number(value, o.rand_int_count);
     else if (arg == "--rand_int_length" || arg == "--rand-int-length") ok = number(value, o.rand_int_length);
     else if (arg == "--rand_str_length" || arg == "--rand-str-length") ok = number(value, o.rand_str_length, true);
@@ -303,129 +283,66 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
     else return fail(error, "unknown option " + arg);
     if (!ok) return fail(error, "invalid value for " + arg);
   }
-  if (command_given && cmd_given)
-    return fail(error, "--command and --cmd are mutually exclusive");
-  if (!o.server.port() || (!command_given && !cmd_given) || !o.qps)
-    return fail(error, "--server, --command (or --cmd) and --qps are required");
+  if (!o.server.port() || !cmd_given || !o.qps)
+    return fail(error, "--server, --cmd and --qps are required");
   if (o.threads > o.clients) return fail(error, "--threads exceeds --clients");
   if (o.clients > std::numeric_limits<std::size_t>::max() / o.pipeline_len ||
       o.qps > std::numeric_limits<std::uint64_t>::max() / static_cast<unsigned>(o.seconds))
     return fail(error, "requested workload exceeds the counter range");
-  if (cmd_given) {
-    std::string head;
-    std::vector<CustomPlaceholder> placeholders;
-    std::size_t max_str_len = 0;
-    if (!buildCustomTemplate(o, head, placeholders, max_str_len, error)) return false;
-  } else if (o.command != Command::Ping && o.key_size < sizeof(std::size_t) &&
-             o.key_count > (std::size_t{1} << (8 * o.key_size))) {
-    return fail(error, "too many different keys for --key-size");
-  }
+  std::string head;
+  std::vector<CustomPlaceholder> placeholders;
+  std::size_t max_str_len = 0;
+  if (!buildCustomTemplate(o, head, placeholders, max_str_len, error)) return false;
   options = std::move(o);
   return true;
 }
 
 void usage(std::ostream& out) {
-  out << "usage: proxy-benchmark --server IPv4:port (--command PING|GET|SET | --cmd TEMPLATE) --qps N\n"
-         "       [--threads 1] [--clients 50] [--key-size 16] [--value-size 3]\n"
-         "       [--key-count 1] [--rand_int_count 10000] [--rand_int_length 16]\n"
+  out << "usage: proxy-benchmark --server IPv4:port --cmd TEMPLATE --qps N\n"
+         "       [--threads 1] [--clients 50] [--rand_int_count 10000] [--rand_int_length 16]\n"
          "       [--rand_str_length 16] [--timeout-ms 1000] [--pipeline-len 1] [--seconds 30]\n"
          "All clients connect before measurement. An idle connection sends up to --pipeline-len commands\n"
          "and waits for every reply in the batch. The default is one request per connection at a time.\n"
-         "SET writes each key once and keeps the data. Sending stops at --key-count or --seconds.\n"
-         "GET samples a key ID uniformly with replacement for each request. A missing key is a successful reply.\n"
-         "--cmd expands __rand__int__ (or __rand__int:COUNT__ / __rand__int:START:COUNT__) and\n"
-         "__rand_str__ (or __rand_str:LEN__) independently on every occurrence per request.\n";
+         "--cmd accepts any RESP2 command (e.g. 'PING', 'GET __rand__int__', 'SET __rand__int__ __rand_str__',\n"
+         "'HGETALL __rand__int__', 'HMSET __rand__int__ __rand_str__ __rand__int__ __rand_str__').\n"
+         "Each __rand__int__ (or __rand__int:COUNT__ / __rand__int:START:COUNT__) and __rand_str__\n"
+         "(or __rand_str:LEN__) is replaced independently per request. Any non-error RESP2 reply succeeds.\n";
 }
 
-void Workload::encodeId(char* bytes, std::size_t id) const {
-  encodeIdInto(bytes, options_.key_size, decimal_count_, id);
-}
-
-std::string_view Workload::value(std::size_t id) const {
-  if (!options_.value_size) return {};
-  const auto offset = (value_start_ + id * value_stride_) % kValueOffsets;
-  return {value_pool_.data() + offset, options_.value_size};
-}
-
-std::size_t Workload::frameBytes() const {
-  return head_.size() + (options_.command == Command::Set ? options_.value_size + 2 : 0);
-}
-
-Workload::Frame Workload::frame(std::size_t id, std::string& scratch) const {
-  if (options_.command == Command::Custom) {
-    if (scratch.size() != head_.size()) scratch = head_;
-    std::uint64_t state = static_cast<std::uint64_t>(id);
-    for (const auto& p : placeholders_) {
-      const std::uint64_t r = splitMix64(state);
-      char* dst = scratch.data() + p.offset;
-      if (p.kind == CustomPlaceholder::Kind::RandInt) {
-        const std::size_t val = p.start + static_cast<std::size_t>(r % p.count);
-        std::memset(dst, '0', p.length);
-        encodeIdInto(dst, p.length, p.decimal_count, val);
-      } else if (p.length > 0) {
-        const std::size_t offset = static_cast<std::size_t>(r & (kValueOffsets - 1));
-        std::memcpy(dst, value_pool_.data() + offset, p.length);
-      }
+std::string_view Workload::frame(std::size_t seed, std::string& scratch) const {
+  if (placeholders_.empty()) return head_;
+  if (scratch.size() != head_.size()) scratch = head_;
+  std::uint64_t state = static_cast<std::uint64_t>(seed);
+  for (const auto& p : placeholders_) {
+    const std::uint64_t r = splitMix64(state);
+    char* dst = scratch.data() + p.offset;
+    if (p.kind == CustomPlaceholder::Kind::RandInt) {
+      const std::size_t val = p.start + static_cast<std::size_t>(r % p.count);
+      std::memset(dst, '0', p.length);
+      encodeIdInto(dst, p.length, p.decimal_count, val);
+    } else if (p.length > 0) {
+      const std::size_t offset = static_cast<std::size_t>(r & (kValueOffsets - 1));
+      std::memcpy(dst, value_pool_.data() + offset, p.length);
     }
-    return {scratch, {}, {}};
   }
-  std::string_view head = head_;
-  if (id) {
-    if (scratch.size() != head_.size()) {
-      scratch = head_;
-    } else if (options_.key_size) {
-      std::memset(scratch.data() + key_offset_, '0', options_.key_size);
-    }
-    encodeId(scratch.data() + key_offset_, id);
-    head = scratch;
-  }
-  if (options_.command == Command::Set) return {head, value(id), "\r\n"};
-  return {head, {}, {}};
+  return scratch;
 }
 
-Workload::Workload(const Options& options) : options_(options) {
-  if (options.command == Command::Ping) {
-    redis::PackCommand({"PING"}, &head_);
-    return;
+Workload::Workload(const Options& options) {
+  std::size_t max_str_len = 0;
+  std::string error;
+  if (!buildCustomTemplate(options, head_, placeholders_, max_str_len, error)) {
+    throw std::invalid_argument(error);
   }
-  if (options.command == Command::Custom) {
-    std::size_t max_str_len = 0;
-    std::string error;
-    if (!buildCustomTemplate(options, head_, placeholders_, max_str_len, error)) {
-      throw std::invalid_argument(error);
-    }
-    if (max_str_len > 0) {
-      if (max_str_len > value_pool_.max_size() - (kValueOffsets - 1))
-        throw std::length_error("rand_str exceeds buffer size limit");
-      std::random_device random;
-      std::seed_seq seed{random(), random(), random(), random()};
-      std::mt19937_64 rng(seed);
-      value_pool_.resize(kValueOffsets - 1 + max_str_len);
-      fillPrintableRandom(value_pool_, rng);
-    }
-    return;
+  if (max_str_len > 0) {
+    if (max_str_len > value_pool_.max_size() - (kValueOffsets - 1))
+      throw std::length_error("rand_str exceeds buffer size limit");
+    std::random_device random;
+    std::seed_seq seed{random(), random(), random(), random()};
+    std::mt19937_64 rng(seed);
+    value_pool_.resize(kValueOffsets - 1 + max_str_len);
+    fillPrintableRandom(value_pool_, rng);
   }
-
-  decimal_count_ = computeDecimalCount(options.key_count - 1, options.key_size);
-  const bool writing = options.command == Command::Set;
-  redis::PackArrayHeader(writing ? 3 : 2, &head_);
-  redis::PackBulkString(writing ? "SET" : "GET", &head_);
-  redis::PackBulkString(std::string(options.key_size, '0'), &head_);
-  key_offset_ = head_.size() - options.key_size - 2;
-  if (!writing) return;
-
-  head_ += "$" + std::to_string(options.value_size) + "\r\n";
-  if (!options.value_size) return;
-  if (options.value_size > value_pool_.max_size() - (kValueOffsets - 1))
-    throw std::length_error("value exceeds buffer size limit");
-  std::random_device random;
-  std::seed_seq seed{random(), random(), random(), random()};
-  std::mt19937_64 rng(seed);
-  // Every offset exposes a contiguous full value, including multi-MiB SETs.
-  value_pool_.resize(kValueOffsets - 1 + options.value_size);
-  fillRandom(value_pool_, rng);
-  value_start_ = rng() % kValueOffsets;
-  value_stride_ = (rng() % kValueOffsets) | 1;
 }
 
 }  // namespace benchmark

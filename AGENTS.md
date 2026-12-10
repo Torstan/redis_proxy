@@ -20,9 +20,9 @@
 
 ### 固定速率压测客户端
 
-[`proxy-benchmark/`](proxy-benchmark/) 是独立的客户端进程，可连接代理或直连 Redis。每个 I/O 工作线程独占其客户端套接字、在途时间戳和当秒统计，按空闲容量从共享原子令牌桶批量领取额度，按 FIFO 结算完整回复或最终失败。主线程管理计时和排空，结算剩余额度并合并各线程同一窗口的数据。SET 在各线程互不重叠的编号区间内写一轮，写入的数据保留在 Redis。GET 由各工作线程逐请求从整个键空间均匀随机抽样，允许重复。[限速决策 D009](DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度) · [SET 契约 D003](DECISIONS.md#d003-set-单轮写入并保留数据) · [GET 数据来源 D004](DECISIONS.md#d004-get-直接读取既有数据) · [GET 选键 D005](DECISIONS.md#d005-get-逐请求均匀随机选键) · [架构图](architecture.html#benchmark) · [运行契约](README.md#固定-qps-压测)
+[`proxy-benchmark/`](proxy-benchmark/) 是独立的客户端进程，可连接代理或直连 Redis。每个 I/O 工作线程独占其客户端套接字、在途时间戳和当秒统计，按空闲容量从共享原子令牌桶批量领取额度，按 FIFO 结算完整回复或最终失败。主线程管理计时和排空，结算剩余额度并合并各线程同一窗口的数据。[限速决策 D009](DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度) · [统一模板决策 D012](DECISIONS.md#d012-压测客户端统一为---cmd-模板与单一流式回复解析) · [架构图](architecture.html#benchmark) · [运行契约](README.md#固定-qps-压测)
 
-[Workload](proxy-benchmark/workload.cpp) 从编号零生成可跨进程复用的键，为 SET 的每个编号选定共享随机缓冲区中的 value；`--cmd` 模板预编译固定长度 RESP2 帧，每条请求凭 64 位种子确定性替换各处 `__rand__int__` 与 `__rand_str__`，回复端按流式状态机消费任意 RESP2 回复并将 `-` 错误计入 `reply_errors`。工作线程仅缓存当前批次的请求头，部分写按相同编号续传。[数据生成决策 D002](DECISIONS.md#d002-按编号生成压测数据)
+[Workload](proxy-benchmark/workload.cpp) 仅保留 `--cmd` 模板入口，预编译固定长度 RESP2 帧（无占位符时零拷贝复用），每条请求凭 64 位种子独立替换各处 `__rand__int__` 与 `__rand_str__`；回复端以 O(1) 内存流式状态机消费任意 RESP2 回复（含 `HGETALL` 等大数组），并将顶层 `-` 错误计入 `reply_errors`。工作线程仅缓存当前批次的动态帧，部分写按相同种子续传。
 
 全部客户端连接在计时前建立。工作线程只向空闲连接提交新批次，默认一条命令，显式配置 `--pipeline-len` 可提高批量上限。收到本批最后一条完整回复后，这条连接重新可用，所属线程可立即领取下一批额度。[批次复用决策 D006](DECISIONS.md#d006-显式设置流水线长度与空闲连接复用)
 

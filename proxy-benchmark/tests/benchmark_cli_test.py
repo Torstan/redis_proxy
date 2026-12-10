@@ -73,9 +73,9 @@ def serve(respond, read=read_command):
         raise errors[0]
 
 
-def invoke(port, command, *args):
+def invoke(port, cmd, *args):
     return subprocess.run(
-        [BINARY, "--server", "127.0.0.1:" + port, "--command", command, *args],
+        [BINARY, "--server", "127.0.0.1:" + port, "--cmd", cmd, *args],
         capture_output=True, text=True, timeout=12,
     )
 
@@ -115,27 +115,30 @@ class BenchmarkTest(unittest.TestCase):
         def respond(conn, args):
             self.assertEqual(args[0], b"SET")
             wire.append(conn)
-            n = len(wire)
-            if n == 8:
+            pos = (len(wire) - 1) % 16 + 1
+            if pos == 8:
                 return b"+OK\r\n" * 7 + b"+O"
-            if n == 9:
+            if pos == 9:
                 return b"K\r\n"
-            if n == 16:
+            if pos == 16:
                 time.sleep(0.15)
-                return b"+OK\r\n" * 5 + bulk(b"OK") + b"*2\r\n:1\r\n$1\r\nx\r\n-ERR injected\r\n"
+                return b"+OK\r\n" * 7 + b"-ERR injected\r\n"
             return b""
 
         with serve(respond) as port:
-            proc = invoke(port, "SET", "--qps", str(FULL_BATCH_QPS), "--seconds", "2", "--clients", "1",
-                          "--pipeline-len", "16", "--key-count", "16", "--timeout-ms", "850")
-        totals, rows = self.report(proc, 16)
-        self.assertEqual(len(wire), 16)
+            proc = invoke(port, "SET __rand__int__ __rand_str__", "--qps", str(FULL_BATCH_QPS),
+                          "--seconds", "1", "--clients", "1", "--pipeline-len", "16",
+                          "--timeout-ms", "850")
+        totals, rows = self.report(proc)
+        self.assertGreaterEqual(len(wire), 16)
+        self.assertEqual(len(wire) % 16, 0)
         self.assertEqual(len(set(wire)), 1)
+        batches = len(wire) // 16
         self.assertEqual(totals["sent"], len(wire))
-        self.assertEqual(totals["failed"], 3)
-        self.assertEqual(totals["reply_errors"], 3)
-        self.assertEqual(totals["success"], len(wire) - 3)
-        # The first half of a batch settles before the second half arrives.
+        self.assertEqual(totals["failed"], batches)
+        self.assertEqual(totals["reply_errors"], batches)
+        self.assertEqual(totals["success"], len(wire) - batches)
+        # The first half of each batch settles before the second half arrives.
         self.assertGreater(float(rows[0]["p99_ms"]) - float(rows[0]["p50_ms"]), 80)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS kqueue descriptor budget")
@@ -144,28 +147,29 @@ class BenchmarkTest(unittest.TestCase):
         with serve(lambda conn, args: b"+OK\r\n") as port:
             proc = subprocess.run(
                 ["/bin/sh", "-c", 'ulimit -n 16 && exec "$@"', "sh", BINARY,
-                 "--server", "127.0.0.1:" + port, "--command", "SET", "--qps", "12",
-                 "--seconds", "1", "--threads", "1", "--clients", "12", "--key-count", "1"],
+                 "--server", "127.0.0.1:" + port, "--cmd", "SET __rand__int__ __rand_str__",
+                 "--qps", "12", "--seconds", "1", "--threads", "1", "--clients", "12"],
                 capture_output=True, text=True, timeout=5,
             )
         totals, _ = self.report(proc)
-        self.assertEqual(totals["success"], 1)
+        self.assertGreaterEqual(totals["success"], 1)
 
     def test_only_idle_connections_receive_new_batches(self):
         for depth, flags in ((1, []), (64, ["--pipeline-len", "64"])):
             with self.subTest(depth=depth):
                 arrivals = queue.Queue()
+                auto_reply = threading.Event()
 
                 def respond(conn, args):
                     self.assertEqual(args[0], b"SET")
                     arrivals.put(conn)
-                    return b""
+                    return b"+OK\r\n" if auto_reply.is_set() else b""
 
-                count = 2 * depth + 1
                 with serve(respond) as port:
-                    argv = [BINARY, "--server", "127.0.0.1:" + port, "--command", "SET",
+                    argv = [BINARY, "--server", "127.0.0.1:" + port,
+                            "--cmd", "SET __rand__int__ __rand_str__",
                             "--qps", str(FULL_BATCH_QPS), "--clients", "2", "--seconds", "2",
-                            "--key-count", str(count), "--timeout-ms", "1500", *flags]
+                            "--timeout-ms", "1500", *flags]
                     with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
                         try:
                             batch = collections.Counter(arrivals.get(timeout=1) for _ in range(2 * depth))
@@ -174,18 +178,21 @@ class BenchmarkTest(unittest.TestCase):
                             fast.wfile.write(b"+OK\r\n" * (depth - 1) + b"+O")
                             with self.assertRaises(queue.Empty):
                                 arrivals.get(timeout=0.05)
+                            auto_reply.set()
                             fast.wfile.write(b"K\r\n")
                             self.assertIs(arrivals.get(timeout=1), fast)
-                            fast.wfile.write(b"+OK\r\n")
+                            proc.send_signal(signal.SIGINT)
                             slow.wfile.write(b"+OK\r\n" * depth)
                             out, err = proc.communicate(timeout=3)
                         finally:
                             if proc.poll() is None:
                                 proc.kill()
                 totals, _ = self.report(subprocess.CompletedProcess(argv, proc.returncode, out, err))
-                self.assertEqual((totals["sent"], totals["success"]), (count, count))
+                self.assertEqual(totals["failed"], 0)
+                self.assertEqual(totals["success"], totals["sent"])
+                self.assertGreaterEqual(totals["success"], 2 * depth + 1)
 
-    def test_timeout_reconnects_and_never_replays_old_keys(self):
+    def test_timeout_reconnects_and_resumes_new_requests(self):
         writes = collections.defaultdict(list)
         first = []
 
@@ -198,60 +205,36 @@ class BenchmarkTest(unittest.TestCase):
             return b"" if conn is first[0] else b"+OK\r\n"
 
         with serve(respond) as port:
-            proc = invoke(port, "SET", "--qps", str(FULL_BATCH_QPS), "--seconds", "2", "--clients", "1",
-                          "--pipeline-len", "3", "--timeout-ms", "250", "--key-count", "6",
-                          "--key-size", "1", "--value-size", "0")
+            proc = invoke(port, "SET __rand__int:6__ __rand_str__", "--qps", str(FULL_BATCH_QPS),
+                          "--seconds", "1", "--clients", "1", "--pipeline-len", "3",
+                          "--timeout-ms", "250", "--rand_int_length", "1", "--rand_str_length", "0")
         totals, rows = self.report(proc)
         first_keys, *later = writes.values()
-        self.assertEqual(first_keys, [b"0", b"1", b"2"])
+        self.assertEqual(len(first_keys), 3)
         self.assertTrue(later)
         measured = [key for batch in writes.values() for key in batch]
-        self.assertEqual(len(measured), len(set(measured)))
         self.assertEqual(totals["sent"], len(measured))
         self.assertEqual(totals["failed"], len(first_keys))
         self.assertEqual(totals["timeouts"], 3)
         self.assertEqual(totals["disconnected"], 0)
         self.assertEqual(totals["success"], len(measured) - len(first_keys))
-        self.assertGreater(totals["dropped"], 0)
         self.assertGreater(max(float(r["max_ms"]) for r in rows if r["max_ms"] != "-"), 200)
 
-    def test_set_overwrites_once_and_get_samples_the_keyspace_with_replacement(self):
-        keys = {str(i).encode(): b"preexisting" for i in range(10)}
-        writes = collections.defaultdict(list)
-        reading, reads = False, []
+    def test_cmd_samples_the_keyspace_uniformly_with_replacement(self):
+        reads = []
 
         def respond(conn, args):
-            if reading:
-                op, key = args
-                self.assertEqual(op, b"GET")
-                reads.append(key)
-                return bulk(keys[key]) if key in keys else b"$-1\r\n"
-            op, key, value = args
-            self.assertEqual(op, b"SET")
-            self.assertIn(key, keys)
-            writes[conn].append(key)
-            keys[key] = value
-            return b"+OK\r\n"
+            op, key = args
+            self.assertEqual(op, b"GET")
+            reads.append(key)
+            return bulk(key) if key[0] < 10 else b"$-1\r\n"
 
         with serve(respond) as port:
-            start = time.monotonic()
-            proc = invoke(port, "SET", "--qps", "25", "--seconds", "6", "--threads", "3",
-                          "--clients", "3", "--key-count", "10", "--key-size", "1", "--value-size", "256")
-            self.assertLess(time.monotonic() - start, 3)
-            reading = True
-            get = invoke(port, "GET", "--qps", "4096", "--seconds", "1", "--clients", "1",
-                         "--key-count", "127", "--key-size", "1", "--pipeline-len", "64")
-        totals, _ = self.report(proc, 10)
-        self.assertEqual((totals["sent"], totals["success"]), (10, 10))
-        self.assertEqual(sorted(map(len, writes.values())), [3, 3, 4])
-        for group in writes.values():
-            self.assertTrue(all(int(a) + 1 == int(b) for a, b in zip(group, group[1:])))
-        self.assertTrue(all(len(value) == 256 for value in keys.values()))
-        self.assertGreater(len(set(keys.values())), 1)
-        self.assertTrue(any(not value.isascii() for value in keys.values()))
+            get = invoke(port, "GET __rand__int:127__", "--qps", "4096", "--seconds", "1",
+                         "--clients", "1", "--rand_int_length", "1", "--pipeline-len", "64")
         get_totals, _ = self.report(get, 4096)
         self.assertEqual(get_totals["success"], len(reads))
-        self.assertTrue(keys.keys() <= set(reads) <= {bytes([i]) for i in range(127)})
+        self.assertTrue(set(reads) <= {bytes([i]) for i in range(127)})
         self.assertLess(len(set(reads[:127])), 127)
         # Each of the eight ranges should receive roughly one eighth of the draws.
         buckets = collections.Counter(key[0] // 16 for key in reads)
@@ -261,44 +244,6 @@ class BenchmarkTest(unittest.TestCase):
         # Picking only once per writev batch would produce runs of equal or adjacent keys.
         neighbors = sum(right[0] in (left[0], left[0] + 1) for left, right in zip(reads, reads[1:]))
         self.assertLess(neighbors, len(reads) // 8)
-
-    def test_set_still_sends_every_id_after_local_drops(self):
-        keys = []
-
-        def respond(conn, args):
-            op, key, value = args
-            self.assertEqual((op, len(key), value), (b"SET", 16, b""))
-            if not keys:
-                time.sleep(0.2)  # Keep the only inflight slot full for several arrivals.
-            keys.append(key)
-            return b"+OK\r\n"
-
-        with serve(respond) as port:
-            proc = invoke(port, "SET", "--qps", "50", "--seconds", "3", "--clients", "1",
-                          "--key-count", "17", "--value-size", "0")
-        totals, _ = self.report(proc)
-        self.assertEqual((totals["sent"], totals["success"], totals["failed"]), (17, 17, 0))
-        self.assertGreater(totals["dropped"], 0)
-        self.assertEqual(keys, [b"%016d" % i for i in range(17)])
-
-    def test_set_counts_all_expired_arrivals_while_last_key_is_blocked(self):
-        keys = []
-
-        def respond(conn, args):
-            op, key, value = args
-            self.assertEqual((op, value), (b"SET", b""))
-            if not keys:
-                time.sleep(0.1)  # ~190 arrivals expire at 2000 QPS while key #2 waits.
-            keys.append(key)
-            return b"+OK\r\n"
-
-        with serve(respond) as port:
-            proc = invoke(port, "SET", "--qps", "2000", "--seconds", "2", "--clients", "1",
-                          "--key-count", "2", "--value-size", "0")
-        totals, _ = self.report(proc)
-        self.assertEqual((totals["sent"], totals["success"], totals["failed"]), (2, 2, 0))
-        self.assertEqual(keys, [b"%016d" % i for i in range(2)])
-        self.assertGreaterEqual(totals["dropped"], 120)
 
     def test_unsolicited_reply_after_completed_batch_closes_connection(self):
         conns = []
@@ -320,7 +265,7 @@ class BenchmarkTest(unittest.TestCase):
         self.assertGreaterEqual(totals["success"], 2)
         self.assertGreaterEqual(len(set(conns)), 2)
 
-    def test_get_only_reads_and_accepts_nil_empty_and_large_values(self):
+    def test_get_accepts_nil_empty_and_large_values(self):
         data = b"\x00\xff\r\n" * 32769
         # Split both CRLF delimiters of the first bulk reply across arrivals.
         # Its final LF shares a write with the next two complete replies.
@@ -335,12 +280,63 @@ class BenchmarkTest(unittest.TestCase):
             return replies.popleft()
 
         with serve(respond) as port:
-            proc = invoke(port, "GET", "--qps", str(FULL_BATCH_QPS), "--seconds", "1", "--clients", "1",
-                          "--pipeline-len", "5", "--key-count", "1", "--key-size", "2", "--value-size", "3")
+            proc = invoke(port, "GET __rand__int:1__", "--qps", str(FULL_BATCH_QPS),
+                          "--seconds", "1", "--clients", "1", "--pipeline-len", "5",
+                          "--rand_int_length", "2")
         totals, _ = self.report(proc, FULL_BATCH_QPS)
         self.assertFalse(replies)
         self.assertGreaterEqual(totals["sent"], 10)
-        self.assertEqual((totals["success"], totals["failed"], totals["reply_errors"]), (totals["sent"] - 4, 4, 4))
+        self.assertEqual((totals["success"], totals["failed"], totals["reply_errors"]),
+                         (totals["sent"] - 2, 2, 2))
+
+    def test_hgetall_streaming_empty_large_and_wrongtype_replies(self):
+        received = []
+        large_fields = 1000
+        large_reply = (
+            b"*%d\r\n" % (large_fields * 2)
+            + b"".join(bulk(b"f%015d" % i) + bulk(b"v%015d" % i) for i in range(large_fields))
+        )
+        small_reply = b"*2\r\n$3\r\nfoo\r\n$3\r\nbar\r\n"
+        wrongtype = b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"
+
+        def respond(conn, args):
+            idx = len(received)
+            received.append(args)
+            kind = idx % 4
+            if kind == 0:
+                # Split the top-level array header CRLF across separate writes.
+                conn.wfile.write(small_reply[:3])
+                conn.wfile.flush()
+                time.sleep(0.005)
+                return small_reply[3:]
+            if kind == 1:
+                return b"*0\r\n"
+            if kind == 2:
+                # Stream a ~46 KiB HGETALL reply in multiple chunks.
+                mid = len(large_reply) // 2
+                conn.wfile.write(large_reply[:mid])
+                conn.wfile.flush()
+                return large_reply[mid:]
+            return wrongtype
+
+        with serve(respond) as port:
+            proc = invoke(port, "HGETALL h:__rand__int:10__", "--rand_int_length=6",
+                          "--qps=40", "--clients=1", "--pipeline-len=4", "--seconds=1")
+        totals, _ = self.report(proc)
+        self.assertGreaterEqual(len(received), 12)
+        expected_errors = sum(1 for i in range(len(received)) if i % 4 == 3)
+        self.assertEqual(totals["reply_errors"], expected_errors)
+        self.assertEqual(totals["timeouts"], 0)
+        self.assertEqual(totals["disconnected"], 0)
+        self.assertEqual(totals["success"] + totals["reply_errors"], len(received))
+        for args in received:
+            self.assertEqual(len(args), 2)
+            self.assertEqual(args[0], b"HGETALL")
+            self.assertTrue(args[1].startswith(b"h:"))
+            self.assertEqual(len(args[1]), 8)
+            k = int(args[1][2:].decode("ascii"))
+            self.assertGreaterEqual(k, 0)
+            self.assertLess(k, 10)
 
     def test_first_window_has_no_samples_until_drain_times_out(self):
         keys = []
@@ -352,10 +348,10 @@ class BenchmarkTest(unittest.TestCase):
             return b""
 
         with serve(respond) as port:
-            proc = invoke(port, "SET", "--qps", "8", "--seconds", "1", "--clients", "3",
-                          "--key-count", "100", "--timeout-ms", "1300")
+            proc = invoke(port, "SET __rand__int:100__ __rand_str__", "--qps", "8",
+                          "--seconds", "1", "--clients", "3", "--timeout-ms", "1300")
         totals, rows = self.report(proc, 8)
-        self.assertEqual(len(set(keys)), 3)
+        self.assertEqual(len(keys), 3)
         self.assertEqual(totals["sent"], 3)
         self.assertEqual(totals["failed"], 3)
         self.assertEqual(totals["dropped"], 5)
@@ -386,7 +382,7 @@ class BenchmarkTest(unittest.TestCase):
 
         def read(stream):
             line = stream.readline()
-            # Close after a kilobyte so the already-started ID cannot be retried safely.
+            # Close after a kilobyte to verify partial-write disconnect accounting.
             if line == b"*3\r\n" and not interrupted.is_set():
                 interrupted.set()
                 op, key = read_command(stream, b"*2\r\n")
@@ -404,13 +400,12 @@ class BenchmarkTest(unittest.TestCase):
             return b"+OK\r\n"
 
         with serve(respond, read) as port:
-            proc = invoke(port, "SET", "--qps", "3", "--seconds", "4", "--threads", "4",
-                          "--clients", "4", "--pipeline-len", "2", "--timeout-ms", "1500",
-                          "--key-count", "3", "--value-size", str(size))
+            proc = invoke(port, "SET __rand__int__ __rand_str__", "--qps", "3", "--seconds", "1",
+                          "--threads", "4", "--clients", "4", "--pipeline-len", "2",
+                          "--timeout-ms", "1500", "--rand_str_length", str(size))
         totals, _ = self.report(proc, 3)
         self.assertEqual(len(partial), 1)
         self.assertEqual(len(completed), 2)
-        self.assertEqual(len(set(partial + completed)), 3)
         self.assertEqual(totals["failed"], 1)
         self.assertEqual(totals["disconnected"], 1)
         self.assertEqual(totals["success"], len(completed))
@@ -424,12 +419,20 @@ class BenchmarkTest(unittest.TestCase):
             port = str(listener.getsockname()[1])
             for option, value in (("--max-inflight", "1024"), ("--pipeline-len", "0"), ("--pipeline-len", "-1")):
                 with self.subTest(option=option, value=value):
-                    proc = invoke(port, "GET", "--qps", "1", option, value)
+                    proc = invoke(port, "GET __rand__int__", "--qps", "1", option, value)
                     self.assertEqual(proc.returncode, 2)
                     self.assertIn("--pipeline-len", proc.stderr.splitlines()[0])
-            for command, qps in (("UNSUPPORTED", "1"), ("PING", "0"), ("GET", "-1")):
-                with self.subTest(command=command, qps=qps):
-                    proc = invoke(port, command, "--qps", qps)
+            for removed_args in (["--command", "GET"], ["--command=PING"]):
+                with self.subTest(removed_args=removed_args):
+                    proc = subprocess.run(
+                        [BINARY, "--server", "127.0.0.1:" + port, *removed_args, "--qps", "1"],
+                        capture_output=True, text=True, timeout=12,
+                    )
+                    self.assertEqual(proc.returncode, 2)
+                    self.assertIn("--cmd", proc.stderr.splitlines()[0])
+            for cmd, qps in (("PING", "0"), ("GET __rand__int__", "-1")):
+                with self.subTest(cmd=cmd, qps=qps):
+                    proc = invoke(port, cmd, "--qps", qps)
                     self.assertNotEqual(proc.returncode, 0)
                     with self.assertRaises(BlockingIOError):
                         conn, _ = listener.accept()
@@ -444,7 +447,7 @@ class BenchmarkTest(unittest.TestCase):
             return b"+PONG\r\n"
 
         with serve(respond) as port:
-            argv = [BINARY, "--server", "127.0.0.1:" + port, "--command", "PING",
+            argv = [BINARY, "--server", "127.0.0.1:" + port, "--cmd", "PING",
                     "--threads", "4", "--clients", "16", "--qps", "800", "--seconds", "4"]
             with subprocess.Popen(argv, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True) as proc:
@@ -482,7 +485,7 @@ class BenchmarkTest(unittest.TestCase):
 
         read_fd, write_fd = os.pipe()
         with os.fdopen(read_fd, "rb") as reader, os.fdopen(write_fd, "wb") as writer, serve(respond) as port:
-            with subprocess.Popen([BINARY, "--server", "127.0.0.1:" + port, "--command", "PING",
+            with subprocess.Popen([BINARY, "--server", "127.0.0.1:" + port, "--cmd", "PING",
                                    "--qps", "20", "--threads", "2", "--clients", "2", "--seconds", "5"],
                                   stdout=writer, stderr=subprocess.PIPE) as proc:
                 try:
@@ -610,7 +613,7 @@ class BenchmarkTest(unittest.TestCase):
             self.assertGreaterEqual(f, 100)
             self.assertLess(f, 150)
 
-    def test_cmd_rejects_invalid_templates_and_conflicting_flags(self):
+    def test_cmd_rejects_invalid_templates_and_removed_flags(self):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
@@ -622,6 +625,9 @@ class BenchmarkTest(unittest.TestCase):
                 ["--cmd=GET __rand__int__", "--rand_int_length=0"],
                 ["--cmd=GET __rand__int:10:0__"],
                 ["--cmd=GET __rand__int:300__", "--rand_int_length=1"],
+                ["--cmd=GET __rand__int__", "--key-count=10"],
+                ["--cmd=GET __rand__int__", "--key-size=16"],
+                ["--cmd=GET __rand__int__", "--value-size=16"],
             ]
             for extra in bad_cases:
                 with self.subTest(extra=extra):

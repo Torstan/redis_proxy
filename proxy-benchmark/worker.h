@@ -20,7 +20,6 @@ struct RunState {
   // Stage transitions publish the bucket and the corresponding time bounds.
   Time start, deadline, finish;
   std::optional<TokenBucket> bucket;
-  std::atomic<Count> unreserved_set{0};
 
 private:
   const std::atomic<bool>& interrupt_;
@@ -55,11 +54,9 @@ private:
   std::vector<std::size_t> idle_ring_;
   std::vector<std::uint8_t> in_idle_;
   std::size_t idle_head_ = 0, idle_tail_ = 0, idle_count_ = 0;
-  std::mt19937_64 get_rng_;
+  std::mt19937_64 rng_;
   const std::size_t pipeline_len_;
   const std::chrono::milliseconds timeout_;
-  const bool single_pass_set_;
-  std::size_t next_set_key_ = 0, set_end_ = 0;
   Time earliest_check_ = Time::min();
   bool need_full_scan_ = true;
 #ifdef __APPLE__

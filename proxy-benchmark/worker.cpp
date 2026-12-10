@@ -150,22 +150,15 @@ Worker::Worker(const Options& options, const Workload& workload, std::size_t ind
                RunState& run, Reports& reports)
     : run_(run), stats_(reports),
       pipeline_len_(options.pipeline_len),
-      timeout_(options.timeout_ms),
-      single_pass_set_(options.command == Command::Set)
+      timeout_(options.timeout_ms)
 #ifdef __APPLE__
       , multi_threaded_(options.threads > 1)
 #endif
 {
-  if (single_pass_set_) {
-    const auto share = options.key_count / options.threads;
-    const auto extra = options.key_count % options.threads;
-    next_set_key_ = index * share + std::min(index, extra);
-    set_end_ = next_set_key_ + share + (index < extra);
-  } else if ((options.command == Command::Get && options.key_count > 1) ||
-             options.command == Command::Custom) {
+  if (workload.hasPlaceholders()) {
     std::random_device entropy;
     std::seed_seq seed{entropy(), entropy(), static_cast<unsigned>(index)};
-    get_rng_.seed(seed);
+    rng_.seed(seed);
   }
   const auto clients = options.clients / options.threads + (index < options.clients % options.threads);
   connections_.reserve(clients);
@@ -230,20 +223,14 @@ std::size_t Worker::popIdle() {
 }
 
 void Worker::claim(Time through, Count capacity, Time now) {
-  if (single_pass_set_) capacity = std::min<Count>(capacity, set_end_ - next_set_key_);
   if (!capacity) return;
   const Grant grant = run_.bucket->acquire(through, capacity);
-  if (single_pass_set_ && grant.available) run_.unreserved_set.fetch_sub(grant.available);
   if (grant.dropped) stats_.drop(now, grant.dropped);
   if (!grant.available) return;
   Count started = 0;
   const auto send_now = Clock::now();
   if (send_now - through < TokenBucket::burstWindow) started = dispatch(grant.available, send_now);
   if (started < grant.available) stats_.drop(send_now, grant.available - started);
-  if (single_pass_set_) {
-    next_set_key_ += started;
-    if (started < grant.available) run_.unreserved_set.fetch_add(grant.available - started);
-  }
 }
 
 Count Worker::dispatch(Count permits, Time send_now) {
@@ -256,7 +243,7 @@ Count Worker::dispatch(Count permits, Time send_now) {
     if (!n) continue;
     const int prev_fd = conn.fd();
     const short prev_ev = conn.events();
-    const auto sent = conn.send(n, next_set_key_ + started, send_now, get_rng_, stats_, frame_heads_);
+    const auto sent = conn.send(n, send_now, rng_, stats_, frame_heads_);
     started += sent;
     if (sent > 0 && earliest_check_ == Time::max()) {
       earliest_check_ = send_now + timeout_;
@@ -313,8 +300,7 @@ void Worker::run() {
       if (free > 0) {
         claim(interrupted ? cutoff : std::min(now, cutoff), free, now);
       }
-      admission_closed = interrupted || stage == Stage::Drain || now >= cutoff ||
-                         (single_pass_set_ && next_set_key_ == set_end_);
+      admission_closed = interrupted || stage == Stage::Drain || now >= cutoff;
       if (admission_closed) need_full_scan_ = true;
     }
 
