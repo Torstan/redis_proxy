@@ -1,6 +1,7 @@
 #include "metrics.h"
 #include "test_common.h"
 
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -50,6 +51,17 @@ int main() {
   RP_REQUIRE(shared.acquire(start + 21ms, 1).available == 1);
   RP_REQUIRE(shared.discardThrough(start + 23ms) == 2);
   RP_REQUIRE(shared.discardThrough(start + 23ms) == 0);
+
+  // Verify 64-bit fast path and 128-bit fallback agree at the overflow boundary.
+  constexpr Count kFastCeiling = std::numeric_limits<Count>::max() / 1000000000ULL;
+  for (Count rate : {kFastCeiling, kFastCeiling + 1}) {
+    TokenBucket hi(rate, start);
+    const auto delta = 2s + 345678901ns;
+    const Count expected = static_cast<Count>(
+        static_cast<__uint128_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(delta).count()) *
+        rate / 1000000000ULL);
+    RP_REQUIRE(hi.discardThrough(start + delta) == expected);
+  }
 
   Reports reports;
   Timeline a(reports), b(reports);

@@ -10,9 +10,9 @@ namespace redis_proxy {
 
 ClientSession::ClientSession(int fd, const Config& config,
                              CommandRules* rules, BackendPool* backend_pool,
-                             BlockPool* pool)
+                             BlockPool* pool, uint32_t* activity_counter)
     : socket_(fd), config_(config), rules_(rules), backend_pool_(backend_pool),
-      pool_(pool), client_in_(pool) {
+      pool_(pool), client_in_(pool), activity_counter_(activity_counter) {
   parser_.setLimits(config.max_bulk_bytes, config.max_array_elements, 8,
                     config.max_request_bytes);
 }
@@ -110,6 +110,7 @@ void ClientSession::readerLoop() {
       }
       break;
     }
+    if (activity_counter_) ++(*activity_counter_);
     wait_before_read = !filled;
   }
 }
@@ -130,13 +131,14 @@ void ClientSession::writerLoop() {
     }
     BufferChain reply = std::move(client_out_.front());
     client_out_.pop_front();
+    const std::size_t start_offset = std::exchange(front_write_offset_, 0);
     // Output batching is independent of the input parsing budget.
     for (std::size_t count = 1; count < 64 && !client_out_.empty(); ++count) {
       reply.appendChain(std::move(client_out_.front()));
       client_out_.pop_front();
     }
-    const std::size_t batch_bytes = reply.size();
-    if (!socket_.writeAll(reply, config_.write_timeout_ms).ok()) {
+    const std::size_t batch_bytes = reply.size() - start_offset;
+    if (!socket_.writeRemaining(reply, start_offset, config_.write_timeout_ms).ok()) {
       abort();
       break;
     }
@@ -164,6 +166,29 @@ void ClientSession::onBackendReply(BufferChain reply) {
     current_backend_ = nullptr;
     reply_signal_.notify();
   }
+  // Fast path: when no further pipelined replies are in flight and writerLoop
+  // is idle (client_out_bytes_ == 0 guarantees no in-progress partial write),
+  // write directly without waking writerLoop.
+  if (state_ == State::kOpen && pending_replies_ == 0 &&
+      client_out_.empty() && client_out_bytes_ == 0) {
+    if (reply.size() > config_.max_client_output_bytes) {
+      abort();
+      return;
+    }
+    const BufferChain* chain = &reply;
+    std::size_t written = 0;
+    Status st = socket_.tryWrite(&chain, 1, &written);
+    if (!st.ok()) {
+      abort();
+      return;
+    }
+    if (written == reply.size()) return;
+    front_write_offset_ = written;
+    client_out_bytes_ += reply.size() - written;
+    client_out_.push_back(std::move(reply));
+    output_signal_.notify();
+    return;
+  }
   enqueueOutput(std::move(reply));
 }
 
@@ -185,6 +210,7 @@ void ClientSession::abort() {
   pending_replies_ = 0;
   client_out_.clear();
   client_out_bytes_ = 0;
+  front_write_offset_ = 0;
   socket_.shutdown();
   output_signal_.notify();
   reply_signal_.notify();

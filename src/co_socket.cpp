@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cstring>
 
+#include <dlfcn.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -14,6 +15,33 @@ namespace redis_proxy {
 namespace {
 
 constexpr int kWriteVectors = 64;
+
+using ReadFn = ssize_t (*)(int, void*, std::size_t);
+using WriteFn = ssize_t (*)(int, const void*, std::size_t);
+
+ssize_t RawRead(int fd, void* buf, std::size_t len) {
+#if defined(RTLD_NEXT)
+  static const ReadFn fn = []() {
+    auto resolved = reinterpret_cast<ReadFn>(::dlsym(RTLD_NEXT, "read"));
+    return resolved ? resolved : &::read;
+  }();
+  return fn(fd, buf, len);
+#else
+  return ::read(fd, buf, len);
+#endif
+}
+
+ssize_t RawWrite(int fd, const void* buf, std::size_t len) {
+#if defined(RTLD_NEXT)
+  static const WriteFn fn = []() {
+    auto resolved = reinterpret_cast<WriteFn>(::dlsym(RTLD_NEXT, "write"));
+    return resolved ? resolved : &::write;
+  }();
+  return fn(fd, buf, len);
+#else
+  return ::write(fd, buf, len);
+#endif
+}
 
 int AppendVectors(iovec* out, int room, const BufferChain& chain,
                   std::size_t index, std::size_t offset) {
@@ -36,7 +64,7 @@ Status WriteOnce(int fd, const iovec* vec, int count, std::size_t* written) {
   ssize_t n;
   if (count == 1) {
     do {
-      n = ::write(fd, vec[0].iov_base, vec[0].iov_len);
+      n = RawWrite(fd, vec[0].iov_base, vec[0].iov_len);
     } while (n < 0 && errno == EINTR);
   } else {
     do {
@@ -143,7 +171,7 @@ Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first,
     char* dst = out->reserveWritable(&writable);
     ssize_t n;
     do {
-      n = ::read(fd_, dst, writable);
+      n = RawRead(fd_, dst, writable);
     } while (n < 0 && errno == EINTR);
     if (n > 0) {
       out->commitWrite(static_cast<std::size_t>(n));

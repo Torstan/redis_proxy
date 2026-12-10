@@ -75,6 +75,10 @@ Connection::Connection(const Options& options, const Workload& workload)
       frame_bytes_(workload.frameBytes()),
       timeout_(options.timeout_ms) {}
 
+Connection::~Connection() {
+  if (fd_ >= 0) ::close(fd_);
+}
+
 short Connection::events() const {
   return POLLIN | (connecting_ || write_blocked_ ? POLLOUT : 0);
 }
@@ -102,7 +106,10 @@ void Connection::pushStarts(Time at, size_t count) {
 }
 
 void Connection::close(Time now, Timeline& stats) {
-  socket_.close();
+  if (fd_ >= 0) {
+    ::close(fd_);
+    fd_ = -1;
+  }
   if (has_front_start_) {
     auto outcome = now - front_start_.at >= timeout_ ? Outcome::Timeout : Outcome::Disconnected;
     for (size_t i = 0; i < front_start_.count; ++i) stats.finish(now, front_start_.at, outcome);
@@ -128,7 +135,7 @@ void Connection::tick(Time now, bool allow_connect, Timeline& stats) {
   }
   if (!allow_connect || fd() >= 0 || now < connect_timer_) return;
   sockaddr_in addr{};
-  socket_.reset(conn_util::CreateTcpClientSocket());
+  fd_ = conn_util::CreateTcpClientSocket();
   if (fd() >= 0 && options_.server.toSockAddr(&addr)) {
     if (::connect(fd(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) return;
     if (errno == EINPROGRESS || errno == EINTR) {

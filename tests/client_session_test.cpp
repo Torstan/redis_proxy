@@ -147,6 +147,91 @@ int main() {
       oom_client.close();
     }
 
+    // Single reply exceeding max_client_output_bytes aborts before writing any bytes.
+    {
+      int single_oom_fds[2];
+      RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, single_oom_fds) == 0);
+      conn_util::SetNonBlocking(single_oom_fds[0]);
+      conn_util::SetNonBlocking(single_oom_fds[1]);
+      Config bounded_cfg = cfg;
+      bounded_cfg.max_client_output_bytes = 4096;
+      bool single_oom_finished = false;
+      ClientSession single_oom(single_oom_fds[0], bounded_cfg, &rules, &backends, &pool);
+      single_oom.start([&](ClientSession*) { single_oom_finished = true; });
+      CoSocket single_oom_client(single_oom_fds[1]);
+      IoBuffer single_oom_in(&pool);
+      RP_REQUIRE(single_oom_client.writeAll(MakeBufferChain(&pool, ping), 2000).ok());
+      ReadBytes(&backend, &backend_input, ping.size());
+      const std::string reply_chunk = "$8192\r\n" + std::string(8192, 'z') + "\r\n";
+      RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, reply_chunk), 2000).ok());
+      WaitUntil([&] { return single_oom_finished; });
+      RP_REQUIRE(!single_oom_client.readSome(&single_oom_in, 2000).ok());
+      RP_REQUIRE(single_oom_in.readableBytes() == 0);
+      single_oom_client.close();
+    }
+
+    // Partial write on a large reply must resume from the exact offset and keep
+    // subsequent replies strictly ordered without duplicated or dropped bytes.
+    {
+      int partial_fds[2];
+      RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, partial_fds) == 0);
+      conn_util::SetNonBlocking(partial_fds[0]);
+      conn_util::SetNonBlocking(partial_fds[1]);
+      int tiny_buf = 1024;
+      setsockopt(partial_fds[0], SOL_SOCKET, SO_SNDBUF, &tiny_buf, sizeof(tiny_buf));
+      setsockopt(partial_fds[1], SOL_SOCKET, SO_RCVBUF, &tiny_buf, sizeof(tiny_buf));
+      Config partial_cfg = cfg;
+      partial_cfg.max_pipeline_commands_per_read = 4;
+      bool partial_finished = false;
+      ClientSession partial(partial_fds[0], partial_cfg, &rules, &backends, &pool);
+      partial.start([&](ClientSession*) { partial_finished = true; });
+      CoSocket partial_client(partial_fds[1]);
+      IoBuffer partial_in(&pool);
+      RP_REQUIRE(partial_client.writeAll(MakeBufferChain(&pool, ping), 2000).ok());
+      ReadBytes(&backend, &backend_input, ping.size());
+      std::string payload(256 * 1024, '\0');
+      for (std::size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<char>('a' + (i % 26));
+      }
+      const std::string big_reply =
+          "$" + std::to_string(payload.size()) + "\r\n" + payload + "\r\n";
+      RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, big_reply), 2000).ok());
+      WaitUntil([&] { return backends.channelForTest(0)->queuedCommandCount() == 0; });
+      RP_REQUIRE(partial_client.writeAll(MakeBufferChain(&pool, ping), 2000).ok());
+      ReadBytes(&backend, &backend_input, ping.size());
+      const std::string second_reply = "+SECOND\r\n";
+      RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, second_reply), 2000).ok());
+      RequireEqual(ReadBytes(&partial_client, &partial_in,
+                             big_reply.size() + second_reply.size()),
+                   big_reply + second_reply);
+      partial_client.close();
+      WaitUntil([&] { return partial_finished; });
+    }
+
+    // Draining after a protocol error must flush pending replies then final_error_.
+    {
+      int drain_fds[2];
+      RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, drain_fds) == 0);
+      conn_util::SetNonBlocking(drain_fds[0]);
+      conn_util::SetNonBlocking(drain_fds[1]);
+      Config drain_cfg = cfg;
+      drain_cfg.max_pipeline_commands_per_read = 4;
+      bool drain_finished = false;
+      ClientSession draining(drain_fds[0], drain_cfg, &rules, &backends, &pool);
+      draining.start([&](ClientSession*) { drain_finished = true; });
+      CoSocket drain_client(drain_fds[1]);
+      IoBuffer drain_in(&pool);
+      RP_REQUIRE(drain_client.writeAll(
+          MakeBufferChain(&pool, ping + "BAD\r\n"), 2000).ok());
+      ReadBytes(&backend, &backend_input, ping.size());
+      RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, "+PONG\r\n"), 2000).ok());
+      const std::string expected_drain = "+PONG\r\n-ERR proxy protocol error\r\n";
+      RequireEqual(ReadBytes(&drain_client, &drain_in, expected_drain.size()),
+                   expected_drain);
+      WaitUntil([&] { return drain_finished; });
+      drain_client.close();
+    }
+
     int failed_fds[2];
     RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, failed_fds) == 0);
     conn_util::SetNonBlocking(failed_fds[0]);

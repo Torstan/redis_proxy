@@ -142,3 +142,30 @@
 优化后 `sample` 采样中，`redis_proxy` 的 `poll`（5204 → 0）、`swapcontext`（1461 → 0）、`kevent(ADD/DEL)`（1230 → 0）全部归零，用户态总占比降至 ~2.4%，剩余 CPU 97%+ 为内核 TCP `read`/`write`/`kevent`。同机 100 条 depth 1 连接下，`1w/1b` 单 Worker 在单个 `kqueue` 内自然合批后吞吐达到 276k GET/s（超过直连单 Redis 的 271k GET/s），`redis_proxy` 单 GET CPU 降至 3.61 µs，同时将 `redis-server` CPU 压低至 12.0%。`4w/2b` 在 100 条 depth 1 连接下因后端分散至 8 条连接且 4 线程更频繁唤醒 `kevent`，单 GET 内核开销高于 `1w/1b`。
 
 **独立复核**　独立只读审查者（[Independent Code Reviewer](conversation://100e4174-037b-44a6-9274-d019bd121d10)）核对了 `libco` ARM64 汇编上下文切换与 `FdWatcher`、`redis_proxy` I/O/解析/规则/缓冲，以及 `proxy-benchmark` 事件循环与写分片。首轮检出的两项阻断缺陷（`FdWatcher` 挂起析构 UAF、`WorkerPoll` 关闭 fd 时未清理 `changes_`）及边界建议均已修复并复测通过，最终结论：Approve，待修复项为零。
+
+## D011 macOS 自适应事件批合并、回包直写快路径与压测器去 hook 解耦
+
+**状态**　已采纳。2026-12-10 经用户确认实施，承接 [D010](#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化)，不修改 `thirdparty/libco` 子模块。
+
+**背景与采样证据**　在 D010 基础上以目标负载（`redis_proxy --workers 4 --backend-conns 2` + `proxy-benchmark --command GET --qps 3000000 --threads 2 --clients 100`，depth 1，Apple M5 Max, Release）剖析，`redis_proxy` 仍占 226.8%–236.1% CPU（157.7k GET/s，14.38 µs/GET，avg 0.624 ms），`proxy-benchmark` 占 118.5%–127.6% CPU（7.51 µs/GET），`redis-server` 占 77.6%–79.8% CPU。`sample` 与 8 组扩展性对照证明：用户态占比仅 2%–3%，97%–98% CPU 位于内核 `kevent`/`read`/`write`；根因是 4 个 Worker（每 Worker 25 连接，约 57% 忙）与 2 个压测线程（每线程 50 连接，约 60% 忙）反复在 `kevent` 睡眠并被每 1–2 个小包触发跨核 Mach IPI 唤醒，导致 87% 的后端写退化为单条 `write()` 且 7 线程争用 XNU 回环锁（对比 `1w/1b + 2t` 达 283.5k GET/s、`proxy` 99.7%、`redis` 13.1%；即使直连 Redis，`2t` 压测器仍占 123.3%）。同时 macOS 上 `proxy-benchmark` 经 `redis_proxy_core` 链接了未使用的 `libco` syscall hook，`CoSocket` 的 `read`/`write` 也经过了该包装层。
+
+**决定**
+1. **`redis_proxy` 回包直写与原始系统调用**：`ClientSession::onBackendReply` 在 `state_ == kOpen && pending_replies_ == 0 && client_out_.empty() && client_out_bytes_ == 0` 且回复未超 `max_client_output_bytes` 时，直接执行一次非阻塞 `tryWrite`，完整写出则跳过 `client_out_` 入队与 `writerLoop` 协程唤醒；部分写出则通过 `front_write_offset_` 交由 `writerLoop` 续写。`CoSocket` 在支持 `RTLD_NEXT` 的平台上通过 `dlsym(RTLD_NEXT, ...)` 直调原始 `read`/`write` 绕过 `libco` hook。
+2. **`redis_proxy` macOS 自适应事件批合并**：`Worker::run` 在 macOS 上通过 `co::co_eventloop` 的每轮回调运行滞回合并控制器（仅当 `workers > 1 && sessions_.size() >= 4` 且连续 2 轮非空小批时启用，目标批大小 `min(sessions_.size(), 24)`，窗口 `50–125 µs` 步进 `25 µs`；空闲、单 Worker、少连接、孤立突发或自然大批如 depth 64 均自动退回 0）。非 Apple 平台不编译该状态与回调开销。
+3. **`proxy-benchmark` 去 hook 解耦与 macOS 自适应合并**：`Connection` 改用直接持有的 RAII `fd_`，macOS 构建仅链接 `cpp_util_conn_util`、`redis_resp`、`pthread`（及可选 `jemalloc`），彻底移除 `libco` hook 包装；`TokenBucket::arrivals` 对 `rate <= UINT64_MAX / 1e9` 走 64 位整数快路径消除 128 位除法；macOS 多线程测量阶段在 `threads > 1 && conns/thread >= 4 && idle_count == 0` 且未中断时启用受 `wake_at` 严格裁剪的滞回合并窗口（`50–100 µs`，目标批大小 `min(conns * 3 / 4, 32)`）。
+
+**取舍与边界**　在多线程高并发饱和场景下，压测器侧微秒级合并窗口可能给单次延迟采样引入最多约半个窗口的偏移（实测因消除内核回环锁争用，端到端 `avg_ms` 反而由 0.624 ms 降至 0.434 ms）；若多 Worker 代理单 Worker 上挂有 `>= 4` 条连接但仅一条连接连续紧簇闭环发压，连续 2 轮 I/O 后也可能进入 `50–125 µs` 窗口（单连接/低 QPS 开环或 `--workers 1` / `--threads 1` 完全零触发）。若未来迁移到支持 `io_uring` 或用户态协议栈的环境，应重新评估并移除基于 `nanosleep` 的合并窗口。
+
+**同机实测对照**（Apple M5 Max, macOS arm64, Release, 默认 jemalloc ON, 独占临时 Redis 预填 20 万个 16B 键/值，失败数均为 0，全部场景的 Redis `INFO commandstats` 执行增量与客户端成功数精确一致）：
+
+| 场景 | 吞吐 (GET/s)，旧 → 新 | `redis_proxy` CPU，旧 → 新 | `proxy-benchmark` CPU，旧 → 新 | `redis-server` CPU，旧 → 新 | avg / p99 延迟，旧 → 新 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `4w/2b + 2t`, 100c, d1（目标） | 157,736 → **211,079** (+33.8%) | 226.8% → **102.9%** (-54.6%) | 118.5% → **81.7%** (-31.1%) | 77.6% → **26.6%** | 0.624 / 0.85 → **0.433 / 0.664 ms** |
+| `4w/2b + 4t`, 100c, d1 | 151,551 → **218,299** (+44.0%) | 209.1% → **113.6%** | 133.0% → **112.0%** | 74.3% → **28.8%** | 0.65 / 0.87 → **0.433 / 0.697 ms** |
+| `1w/1b + 2t`, 100c, d1 | 283,464 → **269,215** | 99.7% → **98.3%** | 127.3% → **107.4%** | 13.1% → **15.1%** | 0.342 → **0.324 / 0.493 ms** |
+| `4w/2b + 4t`, 100c, d64 | 3,000,000 → **3,000,059** | 272.7% → **154.1%** | 214.6% → **186.7%** | 98.8% → **82.8%** | 0.62 / 0.92 → **0.489 / 0.922 ms** |
+| `4w/2b + 1c`, 100 QPS | — → **100** | — → **3.1%** | — → **0.7%** | — → **0.4%** | — → **0.178 / 0.293 ms** |
+| `4w/2b + 100c`, 20 QPS | — → **20** | — → **2.2%** | — → **0.4%** | — → **0.2%** | — → **0.252 / 0.343 ms** |
+| 直连 Redis + `2t`, 100c, d1 | 280,451 → **272,998** | — | 123.3% → **107.6%** | 99.5% → **99.4%** | 0.342 → **0.317 / 0.522 ms** |
+
+**独立复核**　独立只读审查者（[Independent Code Reviewer](conversation://50ecd84f-3fa5-452c-b33c-690f3aa8d063)）核对了 `ClientSession` 直写与 `front_write_offset_` 顺序/部分写/排空/超限守恒、`CoSocket` `dlsym(RTLD_NEXT)`、`proxy-benchmark` RAII `Connection` 与链接解耦、`TokenBucket::arrivals` 溢出边界以及 macOS 合并窗口的 `wake_at`/中断裁剪。无 Critical 缺陷；检出的非 Apple 未屏蔽字段与文档同步两项 P2 及全部 P3 建议（`active_streak_` 饱和计数、成员顺序、多余 `close` 检查、`TokenBucket` 边界单测）均已修正并通过全量 `make test`（23/23 通过）。

@@ -36,11 +36,20 @@ private:
   std::atomic<bool> has_pending_fds_{false};
   FdNotifier fd_notifier_;
   std::unique_ptr<BlockPool> pool_;
+#if defined(__APPLE__)
+  uint32_t tick_io_events_ = 0;
+  uint32_t active_streak_ = 0;
+  uint32_t coalesce_us_ = 0;
+#endif
   std::unique_ptr<BackendPool> backend_pool_;
   std::unordered_map<ClientSession*, std::unique_ptr<ClientSession>> sessions_;
   // Worker-thread-only completion queue; destruction happens off session stacks.
   std::vector<ClientSession*> finished_sessions_;
 
+#if defined(__APPLE__)
+  static int onLoopTick(void* arg);
+  void maybeCoalesce();
+#endif
   void run();
   void reapFds();
   void reapSessions();

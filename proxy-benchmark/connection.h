@@ -2,7 +2,6 @@
 
 #include "metrics.h"
 #include "workload.h"
-#include "redis_proxy/co_socket.h"
 
 #include <deque>
 #include <random>
@@ -16,7 +15,10 @@ namespace benchmark {
 class Connection {
 public:
   Connection(const Options& options, const Workload& workload);
-  int fd() const { return socket_.fd(); }
+  ~Connection();
+  Connection(const Connection&) = delete;
+  Connection& operator=(const Connection&) = delete;
+  int fd() const { return fd_; }
   bool ready() const { return fd() >= 0 && !connecting_; }
   short events() const;
   size_t outstanding() const { return outstanding_; }
@@ -38,7 +40,7 @@ private:
   const Workload& workload_;
   const size_t frame_bytes_;
   const std::chrono::milliseconds timeout_;
-  redis_proxy::CoSocket socket_;
+  int fd_ = -1;
   bool connecting_ = false;
   bool write_blocked_ = false;
   Time connect_timer_{};

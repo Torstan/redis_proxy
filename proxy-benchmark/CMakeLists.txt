@@ -1,5 +1,12 @@
 add_executable(proxy-benchmark main.cpp worker.cpp connection.cpp workload.cpp metrics.cpp)
-target_link_libraries(proxy-benchmark PRIVATE redis_proxy_core)
+if(APPLE)
+  target_link_libraries(proxy-benchmark PRIVATE cpp_util_conn_util redis_resp pthread)
+  if(REDIS_PROXY_USE_JEMALLOC)
+    target_link_libraries(proxy-benchmark PRIVATE redis_proxy_jemalloc)
+  endif()
+else()
+  target_link_libraries(proxy-benchmark PRIVATE redis_proxy_core)
+endif()
 set_target_properties(proxy-benchmark PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 if(REDIS_PROXY_BUILD_TESTS)

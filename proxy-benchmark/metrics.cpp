@@ -1,6 +1,7 @@
 #include "metrics.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace benchmark {
 
@@ -12,8 +13,15 @@ TokenBucket::TokenBucket(Count rate, Time origin)
 
 Count TokenBucket::arrivals(Time through) const {
   if (through <= origin_) return 0;
-  auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(through - origin_).count();
-  return static_cast<Count>(static_cast<__uint128_t>(ns) * rate_ / 1000000000);
+  const auto ns = static_cast<Count>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(through - origin_).count());
+  constexpr Count kNsPerSec = 1000000000ULL;
+  if (rate_ <= std::numeric_limits<Count>::max() / kNsPerSec) {
+    const Count sec = ns / kNsPerSec;
+    const Count rem = ns % kNsPerSec;
+    return sec * rate_ + (rem * rate_) / kNsPerSec;
+  }
+  return static_cast<Count>(static_cast<__uint128_t>(ns) * rate_ / kNsPerSec);
 }
 
 Grant TokenBucket::retire(Count due, Count expired, Count demand) {

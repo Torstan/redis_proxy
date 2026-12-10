@@ -62,6 +62,12 @@ private:
   std::size_t next_set_key_ = 0, set_end_ = 0;
   Time earliest_check_ = Time::min();
   bool need_full_scan_ = true;
+#ifdef __APPLE__
+  const bool multi_threaded_;
+  std::size_t last_ready_count_ = 0;
+  std::size_t active_streak_ = 0;
+  std::uint32_t coalesce_us_ = 0;
+#endif
   std::atomic<bool> ready_{false}, drained_{false}, failed_{false};
   std::string error_;
   std::thread thread_;
