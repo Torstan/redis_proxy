@@ -8,7 +8,9 @@
 
 需要 Git、CMake 3.16 或更高版本，以及支持 C++17 的编译工具链。本地示例需要 `redis-server` 和 `redis-cli`。
 
-在仓库根目录执行以下命令。子模块使用 SSH 地址，首次拉取需要能通过 SSH 访问对应的 GitHub 仓库。
+在仓库根目录执行 `make build`。Makefile 会在 CMake 配置前按仓库锁定的版本检出缺失的子模块（含嵌套子模块），并保留已有的本地检出。首次从 GitHub 拉取子模块需要 SSH 访问权限。
+
+直接使用 CMake 构建并关闭 jemalloc 时，执行以下命令。
 
 ```bash
 git submodule update --init --recursive

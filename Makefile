@@ -31,6 +31,7 @@ update-cpp_util:
 
 # 清理 submodules（取消初始化）
 clean:
+	rm -rf build-release
 	@echo "Deinitializing submodules..."
 	git submodule deinit --all -f
 
@@ -53,7 +54,19 @@ help:
 
 .PHONY: configure build test bench
 
+# submodule.active=. 让状态检查识别手工检出的子模块。前导 "-" 标记未初始化项。
 configure:
+ifneq ($(wildcard .git),)
+	@set -e; status=$$(git -c submodule.active=. submodule status --recursive); \
+	printf '%s\n' "$$status" | while read -r revision path; do \
+		case "$$revision" in \
+			-*) \
+				parent=$$(dirname "$$path"); \
+				mkdir -p "$$parent"; \
+				git -C "$$parent" submodule update --init --recursive -- "$${path##*/}" ;; \
+		esac; \
+	done
+endif
 	cmake -S . -B build
 
 build: configure
