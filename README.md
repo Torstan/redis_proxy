@@ -8,7 +8,7 @@
 
 需要 Git、CMake 3.16 或更高版本，以及支持 C++17 的编译工具链。本地示例需要 `redis-server` 和 `redis-cli`。
 
-在仓库根目录执行 `make build`。Makefile 会在 CMake 配置前按仓库锁定的版本检出缺失的子模块（含嵌套子模块），并保留已有的本地检出。首次从 GitHub 拉取子模块需要 SSH 访问权限。
+在仓库根目录执行 `make`（默认构建 `Release` 版本到 `build/`，等同于 `make build`）；清理编译目录执行 `make clean`。Makefile 会在 CMake 配置前按仓库锁定的版本检出缺失的子模块（含嵌套子模块），并保留已有的本地检出。首次从 GitHub 拉取子模块需要 SSH 访问权限。
 
 直接使用 CMake 构建并关闭 jemalloc 时，执行以下命令。
 
@@ -20,7 +20,7 @@ cmake --build build -j
 
 | CMake 选项 | 默认值 | 用途 |
 | --- | --- | --- |
-| `REDIS_PROXY_USE_JEMALLOC` | `ON` | 编译并链接仓库中的 jemalloc。构建脚本使用 `make` 和 `nproc`，缺少 `configure` 时还需要 Autoconf。上面的快速构建示例关闭了此选项。 |
+| `REDIS_PROXY_USE_JEMALLOC` | `ON` | 在构建目录内编译并链接仓库中的 jemalloc（不修改 `thirdparty/jemalloc`）。构建脚本使用 `make`，缺少 `configure` 时还需要 Autoconf。上面的快速构建示例关闭了此选项。 |
 | `REDIS_PROXY_BUILD_TESTS` | `ON` | 构建测试程序。 |
 | `REDIS_PROXY_BUILD_BENCH` | `ON` | 构建按批次往返的 `proxy_bench` 和固定 QPS 的 `proxy-benchmark`。 |
 
@@ -98,11 +98,22 @@ backend_conns_per_worker = 1
 
 ## 测试与压测
 
-构建后，在仓库根目录运行测试。集成测试会自行启动临时 Redis 和代理。若 `PATH` 中没有 `redis-server`，集成测试会跳过。
+完整测试需要 Bash、`tclsh`、`redis-server`（以及可选的 Python 3，用于运行 `proxy-benchmark` 的 CLI 集成测试）。在仓库根目录运行以下命令构建并执行全部测试：
 
 ```bash
-(cd build && ctest --output-on-failure)
+make test
 ```
+
+该命令通过 CTest 运行 C++ 单元与集成用例、`proxy-benchmark` 单元与 CLI 用例、已注册的 libco 用例以及 Redis 单元测试（`redis_unit_tests`）。Redis 单元测试会自动启动隔离的临时 `redis-server` 和 `redis_proxy`（使用系统分配的本机空闲端口），并在测试结束后关闭进程、清理临时目录。
+
+单独运行 Redis 单元测试时执行 `make test-redis`，也可将已启动的代理地址传给测试脚本。用例源自 Redis 6.2 单元测试子集并适配 Redis 6.2/7+/8+ 后端，范围见[测试清单](tests/redis/unit/manifest.json)。
+
+```bash
+make test-redis
+bash tests/redis/run_unit_tests.sh 127.0.0.1 6379
+```
+
+`integration_proxy_test` 同样会自行启动临时 Redis 和代理；若 `PATH` 中没有 `redis-server`，该用例会打印跳过信息并退出，而 `redis_unit_tests` / `make test-redis` 会直接报错退出。
 
 保持本地示例中的 Redis 和代理运行，分别测量直连和代理路径的 `PING` 吞吐量。两次测试使用相同的客户端数、流水线深度和运行时间，工具以 JSON 输出每秒请求数（QPS）。
 

@@ -1,7 +1,10 @@
-.PHONY: all init update clean help
+.PHONY: all init update update-jemalloc update-libco update-cpp_util clean status help configure build test test-redis bench
 
-# 默认目标
-all: init
+BUILD_TYPE ?= Release
+CMAKE_ARGS ?=
+
+# 默认目标：编译 Release 版本
+all: build
 
 # 初始化并拉取所有 submodules
 init:
@@ -29,11 +32,10 @@ update-cpp_util:
 	git -C thirdparty/cpp_util checkout main
 	git -C thirdparty/cpp_util pull --ff-only origin main
 
-# 清理 submodules（取消初始化）
+# 清理编译目录
 clean:
-	rm -rf build-release
-	@echo "Deinitializing submodules..."
-	git submodule deinit --all -f
+	@echo "Removing build directories..."
+	rm -rf build build-release
 
 # 显示 submodules 状态
 status:
@@ -43,16 +45,20 @@ status:
 # 帮助信息
 help:
 	@echo "Available targets:"
+	@echo "  make                - Build Release version (default: make build)"
 	@echo "  make init           - Initialize and clone all submodules"
 	@echo "  make update         - Update all submodules to latest version"
 	@echo "  make update-jemalloc - Update jemalloc only"
 	@echo "  make update-libco   - Update libco only"
 	@echo "  make update-cpp_util - Update cpp_util to main"
 	@echo "  make status         - Show submodule status"
-	@echo "  make clean          - Deinitialize all submodules"
+	@echo "  make configure      - Configure CMake build directory (BUILD_TYPE=$(BUILD_TYPE))"
+	@echo "  make build          - Build proxy, tests, and benchmarks ($(BUILD_TYPE))"
+	@echo "  make test           - Run all tests via CTest (including redis_unit_tests)"
+	@echo "  make test-redis     - Run Redis unit tests against a local redis_proxy"
+	@echo "  make bench          - Run single-worker benchmark"
+	@echo "  make clean          - Remove build directories"
 	@echo "  make help           - Show this help message"
-
-.PHONY: configure build test bench
 
 # submodule.active=. 让状态检查识别手工检出的子模块。前导 "-" 标记未初始化项。
 configure:
@@ -67,13 +73,16 @@ ifneq ($(wildcard .git),)
 		esac; \
 	done
 endif
-	cmake -S . -B build
+	cmake -S . -B build -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) $(CMAKE_ARGS)
 
 build: configure
 	cmake --build build -j
 
 test: build
 	cd build && ctest --output-on-failure
+
+test-redis: build
+	bash tests/redis/run_local_unit_tests.sh ./build/redis_proxy
 
 bench: build
 	./bench/run_single_worker_qps.sh

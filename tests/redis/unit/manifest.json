@@ -1,0 +1,152 @@
+{
+  "redis_ref": "6.2",
+  "source": "Ported from cache_server Redis 6.2 unit test subset and adapted for redis_proxy with Redis 6.2 / 7+ / 8+ backends.",
+  "files": {
+    "expire.tcl": {
+      "retained": [
+        "EXPIRE - It should be still possible to read 'x'",
+        "TTL / PTTL return -2 if key does not exit",
+        "EXPIRE with empty string as TTL should report an error",
+        "SET with EX with big integer should report an error",
+        "SET with EX with smallest integer should report an error",
+        "SET - use KEEPTTL option, TTL should not be removed"
+      ],
+      "adapted": [
+        {
+          "title": "SET with EX with big integer should report an error",
+          "note": "Matched 'ERR invalid expire time in *set*' to support both Redis 6.2 and Redis 7+/8+ wording."
+        },
+        {
+          "title": "SET with EX with smallest integer should report an error",
+          "note": "Matched 'ERR invalid expire time in *set*' to support both Redis 6.2 and Redis 7+/8+ wording."
+        }
+      ]
+    },
+    "keyspace.tcl": {
+      "retained": [
+        "DEL against a single item",
+        "Vararg DEL",
+        "EXISTS",
+        "Zero length value in key. SET/GET/EXISTS"
+      ]
+    },
+    "other.tcl": {
+      "retained": [
+        "APPEND basics",
+        "APPEND basics, integer encoded values",
+        "APPEND fuzzing"
+      ]
+    },
+    "type/hash.tcl": {
+      "retained": [
+        "HGET against the small hash",
+        "HGET against the big hash",
+        "HGET against non existing key",
+        "HMSET wrong number of args",
+        "HMSET - small hash",
+        "HMSET - big hash",
+        "HMGET against non existing key and fields",
+        "HVALS - small hash",
+        "HVALS - big hash",
+        "HGETALL - small hash",
+        "HGETALL - big hash",
+        "HDEL - more than a single value",
+        "HDEL - hash becomes empty before deleting all specified fields",
+        "HINCRBY against non existing database key",
+        "HINCRBY against non existing hash key",
+        "HINCRBY against hash key created by hincrby itself",
+        "HINCRBY against hash key originally set with HSET",
+        "HINCRBY over 32bit value",
+        "HINCRBY over 32bit value with over 32bit increment",
+        "HINCRBY fails against hash value with spaces (left)",
+        "HINCRBY fails against hash value with spaces (right)",
+        "HINCRBY can detect overflows",
+        "HSTRLEN against the small hash",
+        "HSTRLEN against the big hash",
+        "HSTRLEN against non existing field",
+        "HSTRLEN corner cases"
+      ],
+      "adapted": [
+        {
+          "title": "HVALS - small hash / HVALS - big hash / HGETALL - small hash / HGETALL - big hash",
+          "note": "Restored explicit assert_equal checks against the expected fixture values."
+        }
+      ]
+    },
+    "type/incr.tcl": {
+      "retained": [
+        "INCR against non existing key",
+        "INCR against key created by incr itself",
+        "INCR against key originally set with SET",
+        "INCR over 32bit value",
+        "INCRBY over 32bit value with over 32bit increment",
+        "INCR fails against key with spaces (left)",
+        "INCR fails against key with spaces (right)",
+        "INCR fails against key with spaces (both)",
+        "DECRBY over 32bit value with over 32bit increment, negative res"
+      ]
+    },
+    "type/set.tcl": {
+      "retained": [
+        "SMISMEMBER non existing key",
+        "SMISMEMBER requires one or more members",
+        "Variadic SADD",
+        "SREM variadic version with more args needed to destroy the key",
+        "SPOP using integers with Knuth's algorithm",
+        "SPOP new implementation: code path #1",
+        "SPOP new implementation: code path #2",
+        "SPOP new implementation: code path #3",
+        "SRANDMEMBER count of 0 is handled correctly",
+        "SRANDMEMBER with <count> against non existing key",
+        "SRANDMEMBER count overflow",
+        "SRANDMEMBER count of 0 is handled correctly - emptyarray",
+        "SRANDMEMBER with <count> against non existing key - emptyarray"
+      ]
+    },
+    "type/string.tcl": {
+      "retained": [
+        "SET and GET an item",
+        "SET and GET an empty item",
+        "Very big payload in GET/SET",
+        "Very big payload random access",
+        "SETNX target key missing",
+        "SETNX target key exists",
+        "SETNX against not-expired volatile key",
+        "MGET against non existing key",
+        "MGET against non-string key",
+        "GETSET (set new value)",
+        "GETSET (replace old value)",
+        "STRLEN against non-existing key",
+        "STRLEN against integer-encoded value",
+        "STRLEN against plain string",
+        "Extended SET can detect syntax errors",
+        "Extended SET NX option",
+        "Extended SET XX option",
+        "Extended SET GET option",
+        "Extended SET GET option with no previous value",
+        "Extended SET EX option",
+        "Extended SET PX option",
+        "Extended SET EXAT option",
+        "Extended SET PXAT option"
+      ],
+      "adapted": [
+        {
+          "title": "Very big payload in GET/SET",
+          "note": "Restored explicit assert_equal check comparing returned 4 MiB payload with written buffer."
+        }
+      ],
+      "deleted": [
+        {
+          "title": "Extended SET GET with NX option should result in syntax err",
+          "reason": "Redis 7.0+ allows SET with both NX and GET options; redis_proxy forwards SET options to the backend redis-server."
+        }
+      ]
+    },
+    "type/zset.tcl": {
+      "retained": [
+        "ZRANGE BYSCORE REV LIMIT",
+        "ZRANGE BYLEX"
+      ]
+    }
+  }
+}

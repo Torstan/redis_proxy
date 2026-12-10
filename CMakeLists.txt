@@ -85,6 +85,17 @@ if(REDIS_PROXY_BUILD_TESTS)
     endif()
     add_test(NAME ${test_name} COMMAND ${test_name})
   endforeach()
+
+  if(TARGET redis_proxy AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/redis/run_local_unit_tests.sh")
+    find_program(BASH_EXECUTABLE bash)
+    if(NOT BASH_EXECUTABLE)
+      message(FATAL_ERROR "bash is required to run redis_unit_tests")
+    endif()
+    add_test(NAME redis_unit_tests
+             COMMAND "${BASH_EXECUTABLE}"
+                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/redis/run_local_unit_tests.sh"
+                     "$<TARGET_FILE:redis_proxy>")
+  endif()
 endif()
 
 if(REDIS_PROXY_BUILD_BENCH AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bench/proxy_bench.cpp)

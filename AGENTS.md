@@ -43,12 +43,13 @@ macOS 压测线程用一个 kqueue 持续监听本线程的客户端套接字，
 
 ## 验证
 
-子模块就绪后，在仓库根目录运行 `make test`，或执行以下命令。需要关闭可选 jemalloc 时，按 [README 的构建说明](README.md#构建) 配置。
+每次提交代码前，必须在仓库根目录运行 `make test`，确认所有测试通过后再提交。常用入口：`make clean` 清理编译目录，`make` 默认编译 Release 版本，`make test` 会检出缺失子模块、构建项目并通过 CTest 运行全部测试：C++ 单元与集成用例、`proxy-benchmark` 单元与 CLI 用例、已注册的 libco 用例以及 Redis 单元测试（`redis_unit_tests`，也可单独运行 `make test-redis`）。需要关闭可选 jemalloc 时，按 [构建说明](README.md#构建) 配置。[构建说明](README.md#构建) · [测试与压测](README.md#测试与压测) · [Redis 单元测试清单](tests/redis/unit/manifest.json)
 
 ```bash
-cmake -S . -B build
-cmake --build build -j
-(cd build && ctest --output-on-failure)
+make clean
+make
+make test
+make test-redis
 ```
 
-[集成测试](tests/integration_proxy_test.cpp) 自行启动临时 Redis 和代理。`PATH` 中缺少 `redis-server` 时，程序打印跳过信息并成功退出。性能变更还需在相同客户端数、流水线深度和测量时长下比较直连 Redis 与经代理的结果。[压测方法](README.md#测试与压测)
+`redis_unit_tests` / `make test-redis` 自行启动隔离的临时 `redis-server` 与代理并在结束后清理，依赖 `bash`、`tclsh` 和 `redis-server`，缺少任一依赖时失败退出。[集成测试](tests/integration_proxy_test.cpp) 自行启动临时 Redis 和代理；`PATH` 中缺少 `redis-server` 时打印跳过信息并成功退出。性能变更还需在相同客户端数、流水线深度和测量时长下比较直连 Redis 与经代理的结果。[压测方法](README.md#测试与压测)
