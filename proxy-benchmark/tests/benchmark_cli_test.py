@@ -511,6 +511,126 @@ class BenchmarkTest(unittest.TestCase):
                     if proc.poll() is None:
                         proc.kill()
 
+    def test_cmd_template_replaces_each_placeholder_and_accepts_equals_flags(self):
+        received = []
+
+        def respond(_conn, args):
+            received.append(args)
+            return b"+OK\r\n"
+
+        with serve(respond) as port:
+            proc = subprocess.run(
+                [
+                    BINARY,
+                    "--server=127.0.0.1:" + port,
+                    "--cmd=hmset __rand__int__ __rand_str__ __rand__int__ __rand_str__ __rand__int__ __rand_str__",
+                    "--rand_int_count=10000",
+                    "--rand_int_length=20",
+                    "--rand_str_length=12",
+                    "--qps=100",
+                    "--clients=2",
+                    "--seconds=1",
+                ],
+                capture_output=True, text=True, timeout=12,
+            )
+        totals, _ = self.report(proc)
+        self.assertGreater(totals["success"], 20)
+        self.assertEqual(totals["failed"], 0)
+        self.assertEqual(totals["success"], len(received))
+        distinct_triples = set()
+        for args in received:
+            self.assertEqual(len(args), 7)
+            self.assertEqual(args[0], b"hmset")
+            ints = []
+            for idx in (1, 3, 5):
+                self.assertEqual(len(args[idx]), 20)
+                val = int(args[idx].decode("ascii"))
+                self.assertGreaterEqual(val, 0)
+                self.assertLess(val, 10000)
+                ints.append(val)
+            for idx in (2, 4, 6):
+                self.assertEqual(len(args[idx]), 12)
+            distinct_triples.add(tuple(ints))
+        self.assertGreater(len(distinct_triples), 10)
+        self.assertTrue(any(len(set(t)) > 1 for t in distinct_triples))
+
+    def test_cmd_inline_ranges_embedded_placeholders_and_streaming_replies(self):
+        received = []
+        reply_cycle = [
+            b"+OK\r\n",
+            b":1\r\n",
+            b"$-1\r\n",
+            b"$5\r\nhello\r\n",
+            b"*2\r\n$3\r\nfoo\r\n*1\r\n:42\r\n",
+            b"-WRONGTYPE bad\r\n",
+        ]
+
+        def respond(conn, args):
+            idx = len(received)
+            received.append(args)
+            reply = reply_cycle[idx % len(reply_cycle)]
+            if idx % len(reply_cycle) == 4:
+                # Deliver a nested array reply in two fragments to exercise streaming state.
+                conn.wfile.write(reply[:7])
+                conn.wfile.flush()
+                return reply[7:]
+            return reply
+
+        with serve(respond) as port:
+            proc = subprocess.run(
+                [
+                    BINARY,
+                    "--server", "127.0.0.1:" + port,
+                    "--cmd=HGET h:__rand__int:10__ __rand__int:100:50__",
+                    "--rand_int_length=6",
+                    "--qps=48",
+                    "--clients=1",
+                    "--pipeline-len=4",
+                    "--seconds=1",
+                ],
+                capture_output=True, text=True, timeout=12,
+            )
+        totals, _ = self.report(proc)
+        self.assertGreater(len(received), 12)
+        expected_errors = sum(1 for i in range(len(received)) if i % len(reply_cycle) == 5)
+        self.assertEqual(totals["reply_errors"], expected_errors)
+        self.assertEqual(totals["timeouts"], 0)
+        self.assertEqual(totals["disconnected"], 0)
+        self.assertEqual(totals["success"] + totals["reply_errors"], len(received))
+        for args in received:
+            self.assertEqual(len(args), 3)
+            self.assertEqual(args[0], b"HGET")
+            self.assertTrue(args[1].startswith(b"h:"))
+            self.assertEqual(len(args[1]), 8)
+            k = int(args[1][2:].decode("ascii"))
+            self.assertGreaterEqual(k, 0)
+            self.assertLess(k, 10)
+            self.assertEqual(len(args[2]), 6)
+            f = int(args[2].decode("ascii"))
+            self.assertGreaterEqual(f, 100)
+            self.assertLess(f, 150)
+
+    def test_cmd_rejects_invalid_templates_and_conflicting_flags(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = str(listener.getsockname()[1])
+            bad_cases = [
+                ["--command", "GET", "--cmd=GET k"],
+                ["--cmd="],
+                ["--cmd=GET __rand__int__", "--rand_int_count=0"],
+                ["--cmd=GET __rand__int__", "--rand_int_length=0"],
+                ["--cmd=GET __rand__int:10:0__"],
+                ["--cmd=GET __rand__int:300__", "--rand_int_length=1"],
+            ]
+            for extra in bad_cases:
+                with self.subTest(extra=extra):
+                    proc = subprocess.run(
+                        [BINARY, "--server", "127.0.0.1:" + port, "--qps", "1", *extra],
+                        capture_output=True, text=True, timeout=12,
+                    )
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+
 
 if __name__ == "__main__":
     BINARY = sys.argv.pop(1)

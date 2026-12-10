@@ -134,7 +134,16 @@ cmake --build build-release --target proxy-benchmark -j
   --timeout-ms 1000 --seconds 30
 ```
 
-必填项为 `--server IPv4:port`、`--command PING|GET|SET` 和所有线程合计的 `--qps`（命令数/秒）。默认 1 个线程、50 条连接、1 个键，SET 默认写入 3 字节的值。`--key-size` 和 `--value-size` 的单位为字节。客户端在全部 `--clients` 条 TCP 连接就绪后打印表头并开始计时。
+必填项为 `--server IPv4:port`、`--command PING|GET|SET`（或自定义模板 `--cmd TEMPLATE`）和所有线程合计的 `--qps`（命令数/秒），选项同时支持 `--flag value` 和 `--flag=value` 写法。默认 1 个线程、50 条连接、1 个键，SET 默认写入 3 字节的值。`--key-size` 和 `--value-size` 的单位为字节。客户端在全部 `--clients` 条 TCP 连接就绪后打印表头并开始计时。
+
+使用 `--cmd` 可压测任意 RESP2 命令（如 `HSET`/`HMSET`/`HGET`/`SADD`/`SISMEMBER` 等），模板中每次出现的 `__rand__int__`（支持内联范围 `__rand__int:COUNT__` 或 `__rand__int:START:COUNT__`）和 `__rand_str__`（支持 `__rand_str:LEN__`）都会在每条请求上独立替换，由 `--rand_int_count`（默认 10000）、`--rand_int_length`（默认 16）和 `--rand_str_length`（默认 16）控制；任意非错误 RESP2 回复计成功，`-ERR` 等错误回复计入 `reply_errors`。
+
+```bash
+./build-release/proxy-benchmark --server=127.0.0.1:7777 \
+  --cmd='hmset __rand__int__ __rand_str__ __rand__int__ __rand_str__ __rand__int__ __rand_str__' \
+  --rand_int_count=10000 --rand_int_length=20 --rand_str_length=16 \
+  --qps=100000 --threads=2 --clients=50 --seconds=10
+```
 
 `--pipeline-len` 默认为 **1**。工作线程选一条空闲连接发送一条命令，这条连接收到完整回复后可再次发送。显式指定 **`--pipeline-len 64`** 时，每条空闲连接一次可发最多 64 条命令，实际批量还受当前令牌数和剩余工作量限制。每条回复单独计时，整批回复收齐后该连接才可接下一批。其他空闲连接可继续发送。旧命令中的 `--max-inflight` 会触发迁移提示，删除它即可按默认深度运行。
 

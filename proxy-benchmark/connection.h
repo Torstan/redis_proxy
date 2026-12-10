@@ -51,6 +51,9 @@ private:
   size_t partial_key_ = 0;
   size_t partial_offset_ = 0;
   std::uint64_t get_bulk_left_ = 0;
+  std::uint64_t custom_items_left_ = 0;
+  std::uint64_t custom_bulk_left_ = 0;
+  bool custom_reply_error_ = false;
   std::string incomplete_reply_;
 
   void pushStarts(Time at, size_t count);

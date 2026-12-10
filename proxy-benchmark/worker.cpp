@@ -161,7 +161,8 @@ Worker::Worker(const Options& options, const Workload& workload, std::size_t ind
     const auto extra = options.key_count % options.threads;
     next_set_key_ = index * share + std::min(index, extra);
     set_end_ = next_set_key_ + share + (index < extra);
-  } else if (options.command == Command::Get && options.key_count > 1) {
+  } else if ((options.command == Command::Get && options.key_count > 1) ||
+             options.command == Command::Custom) {
     std::random_device entropy;
     std::seed_seq seed{entropy(), entropy(), static_cast<unsigned>(index)};
     get_rng_.seed(seed);

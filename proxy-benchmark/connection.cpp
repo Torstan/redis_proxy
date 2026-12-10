@@ -68,6 +68,66 @@ redis::RespStatus consumeGetBulk(std::string_view& bytes, std::uint64_t& remaini
   return remaining == 0 ? Status::kOk : Status::kNeedMore;
 }
 
+// Stream-consume any valid RESP2 reply for --cmd in O(1) memory across recv boundaries.
+redis::RespStatus consumeCustomReply(std::string_view& bytes, std::uint64_t& items_left,
+                                     std::uint64_t& bulk_left, bool& is_error) {
+  using Status = redis::RespStatus;
+  if (items_left == 0 && bulk_left == 0) {
+    items_left = 1;
+    is_error = bytes.front() == '-';
+  }
+  while (bulk_left > 0 || items_left > 0) {
+    if (bulk_left > 0) {
+      const size_t n = std::min<std::uint64_t>(bytes.size(), bulk_left);
+      if (n == 0) return Status::kNeedMore;
+      if (bulk_left >= 2 && bulk_left - 2 < n && bytes[bulk_left - 2] != '\r') return Status::kError;
+      if (n == bulk_left && bytes[n - 1] != '\n') return Status::kError;
+      bytes.remove_prefix(n);
+      bulk_left -= n;
+      if (bulk_left > 0) return Status::kNeedMore;
+      continue;
+    }
+    if (bytes.empty()) return Status::kNeedMore;
+    const auto lf = bytes.find('\n');
+    if (lf == bytes.npos) return bytes.size() < kUnexpectedLimit ? Status::kNeedMore : Status::kError;
+    if (lf < 2 || lf >= kUnexpectedLimit || bytes[lf - 1] != '\r') return Status::kError;
+    const char prefix = bytes[0];
+    const char* begin = bytes.data() + 1;
+    const char* end = bytes.data() + lf - 1;
+    if (prefix == '+' || prefix == '-') {
+      bytes.remove_prefix(lf + 1);
+      --items_left;
+    } else if (prefix == ':') {
+      std::int64_t value = 0;
+      const auto parsed = std::from_chars(begin, end, value);
+      if (parsed.ec != std::errc{} || parsed.ptr != end) return Status::kError;
+      bytes.remove_prefix(lf + 1);
+      --items_left;
+    } else if (prefix == '$') {
+      std::int64_t len = 0;
+      const auto parsed = std::from_chars(begin, end, len);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || len < -1) return Status::kError;
+      bytes.remove_prefix(lf + 1);
+      --items_left;
+      if (len >= 0) bulk_left = static_cast<std::uint64_t>(len) + 2;
+    } else if (prefix == '*') {
+      std::int64_t count = 0;
+      const auto parsed = std::from_chars(begin, end, count);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || count < -1) return Status::kError;
+      bytes.remove_prefix(lf + 1);
+      --items_left;
+      if (count > 0) {
+        const auto add = static_cast<std::uint64_t>(count);
+        if (add > std::numeric_limits<std::uint64_t>::max() - items_left) return Status::kError;
+        items_left += add;
+      }
+    } else {
+      return Status::kError;
+    }
+  }
+  return Status::kOk;
+}
+
 }  // namespace
 
 Connection::Connection(const Options& options, const Workload& workload)
@@ -123,6 +183,9 @@ void Connection::close(Time now, Timeline& stats) {
   outstanding_ = 0;
   partial_offset_ = 0;
   get_bulk_left_ = 0;
+  custom_items_left_ = 0;
+  custom_bulk_left_ = 0;
+  custom_reply_error_ = false;
   incomplete_reply_.clear();
   write_blocked_ = false;
   connecting_ = false;
@@ -163,7 +226,8 @@ size_t Connection::send(size_t permits, size_t first_set_key, Time now, std::mt1
     int nvec = 0;
     for (size_t i = 0; i < count; ++i) {
       size_t key = 0;
-      if (random_get) key = get_key(get_rng);
+      if (options_.command == Command::Custom) key = static_cast<size_t>(get_rng());
+      else if (random_get) key = get_key(get_rng);
       else if (options_.command == Command::Set) key = first_set_key + started + i;
       keys[i] = key;
       const size_t chunk_limit = count == 1 ? kIoBudget : std::numeric_limits<size_t>::max();
@@ -232,7 +296,12 @@ bool Connection::parseReplies(std::string_view bytes, Time now, Timeline& stats)
   while (!bytes.empty()) {
     if (outstanding_ <= (partial_offset_ != 0)) return false;
     auto outcome = Outcome::Success;
-    if (options_.command == Command::Get && (get_bulk_left_ || bytes.front() == '$')) {
+    if (options_.command == Command::Custom) {
+      auto status = consumeCustomReply(bytes, custom_items_left_, custom_bulk_left_, custom_reply_error_);
+      if (status == redis::RespStatus::kNeedMore) break;
+      if (status != redis::RespStatus::kOk) return false;
+      if (custom_reply_error_) outcome = Outcome::ReplyError;
+    } else if (options_.command == Command::Get && (get_bulk_left_ || bytes.front() == '$')) {
       auto status = consumeGetBulk(bytes, get_bulk_left_);
       if (status == redis::RespStatus::kNeedMore) break;
       if (status != redis::RespStatus::kOk) return false;
