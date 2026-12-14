@@ -144,6 +144,52 @@ int main() {
 
   sigaction(SIGALRM, &old_sa, nullptr);
 
+  // Bug 3b regression: writeRemaining must enforce total write_timeout_ms across
+  // partial writes rather than resetting the full timeout on every small drain.
+  {
+    int slow_fds[2];
+    RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, slow_fds) == 0);
+    RP_REQUIRE(conn_util::SetNonBlocking(slow_fds[0]) == 0);
+    int small_buf = 4096;
+    setsockopt(slow_fds[0], SOL_SOCKET, SO_SNDBUF, &small_buf, sizeof(small_buf));
+    setsockopt(slow_fds[1], SOL_SOCKET, SO_RCVBUF, &small_buf, sizeof(small_buf));
+    const std::string payload(256 * 1024, 's');
+    auto chain = redis_proxy::MakeBufferChain(&pool, payload);
+    std::atomic<bool> stop_reader{false};
+    std::thread drip_reader([fd = slow_fds[1], &stop_reader] {
+      char buf[4096];
+      const auto limit = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+      while (!stop_reader.load(std::memory_order_relaxed)) {
+        if (std::chrono::steady_clock::now() < limit) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(35));
+        }
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) break;
+      }
+      ::close(fd);
+    });
+    redis_proxy::CoSocket sock(slow_fds[0]);
+    redis_proxy::Status st = redis_proxy::Status::Ok();
+    long long elapsed_ms = 0;
+    bool slow_done = false;
+    co::Coroutine* slow_writer = co::co_create([&]() {
+      const auto start = std::chrono::steady_clock::now();
+      st = sock.writeAll(chain, 90);
+      elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now() - start)
+                       .count();
+      sock.close();
+      slow_done = true;
+    });
+    co::co_resume(slow_writer);
+    co::co_eventloop([](void* arg) -> int { return *static_cast<bool*>(arg) ? -1 : 0; },
+                     &slow_done);
+    stop_reader.store(true, std::memory_order_relaxed);
+    drip_reader.join();
+    RP_REQUIRE(!st.ok());
+    RP_REQUIRE(elapsed_ms < 300);
+  }
+
   std::cout << "co_socket_test passed\n";
   return 0;
 }

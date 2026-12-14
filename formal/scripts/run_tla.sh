@@ -72,11 +72,11 @@ elif [[ "${MODE}" == "--mutate" ]]; then
   TMP_DIR="$(mktemp -d /tmp/tla_mutants.XXXXXX)"
   trap 'rm -rf "${TMP_DIR}"' EXIT
 
-  # BUG-1: Reproduce current production src/backend_channel.cpp:160 idle read_timeout_ms defect
+  # BUG-1: Regression check for idle read_timeout_ms defect in BackendChannel::readerLoop
   sed 's/FixIdleReadTimeout = TRUE/FixIdleReadTimeout = FALSE/' \
     "${TLA_DIR}/ProxySessionChannel_Core.cfg" > "${TMP_DIR}/Bug1_ProdIdleTimeout.cfg"
   run_tlc_expect_fail \
-    "BUG-1 (current prod idle read_timeout_ms kills healthy channel / fresh req)" \
+    "BUG-1 (regression: idle read_timeout_ms kills healthy channel / fresh req)" \
     "${TLA_DIR}/ProxySessionChannel.tla" \
     "${TMP_DIR}/Bug1_ProdIdleTimeout.cfg" \
     "Invariant Inv_NoSpuriousIdleTimeout is violated"

@@ -28,7 +28,8 @@ class CoSocket {
   void shutdownRead();
 
   Status connectTo(const Endpoint& endpoint, int timeout_ms);
-  Status readSome(IoBuffer* out, int timeout_ms, bool wait_first = false, bool* filled = nullptr);
+  Status readSome(IoBuffer* out, int timeout_ms, bool wait_first = false, bool* filled = nullptr,
+                  bool* timed_out = nullptr);
   Status writeAll(const BufferChain& chain, int timeout_ms);
   Status writeRemaining(const BufferChain& chain, std::size_t written, int timeout_ms);
   // Requires a nonblocking fd. A single writev never yields to another coroutine.

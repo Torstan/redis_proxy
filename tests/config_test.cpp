@@ -77,6 +77,30 @@ int main() {
   redis_proxy::Config bad_cli;
   RP_REQUIRE(!redis_proxy::LoadConfigFromArgs(3, const_cast<char**>(bad_redis_argv), &bad_cli));
 
+  // Bug 2 regression: --config followed by CLI overrides must validate only after
+  // all left-to-right options are applied.
+  const char* override_path = "config_test_override.conf";
+  {
+    std::ofstream out(override_path);
+    out << "redis = 0.0.0.0:6380\n";
+    out << "workers = 0\n";
+  }
+  {
+    const char* override_argv[] = {
+        "redis_proxy", "--config", override_path, "--redis", "127.0.0.1:6380", "--workers", "2"};
+    redis_proxy::Config merged;
+    RP_REQUIRE(redis_proxy::LoadConfigFromArgs(7, const_cast<char**>(override_argv), &merged));
+    RequireEqual(merged.redis.host(), "127.0.0.1");
+    RP_REQUIRE(merged.redis.port() == 6380);
+    RP_REQUIRE(merged.workers == 2);
+  }
+  {
+    const char* no_override_argv[] = {"redis_proxy", "--config", override_path};
+    redis_proxy::Config merged;
+    RP_REQUIRE(!redis_proxy::LoadConfigFromArgs(3, const_cast<char**>(no_override_argv), &merged));
+  }
+  std::remove(override_path);
+
   std::remove(path);
   std::cout << "config_test passed\n";
   return 0;

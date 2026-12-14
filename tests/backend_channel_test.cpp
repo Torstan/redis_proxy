@@ -123,6 +123,72 @@ int main() {
     channel.stop();
     WaitUntil([&] { return channel.isStopped(); });
     close(listener);
+
+    // Bug 1 regression: idle channel must survive past read_timeout_ms without
+    // tearing down, a fresh request after idle must receive a full read_timeout_ms
+    // window, and a genuine backend stall must still time out.
+    {
+      Config tcfg;
+      tcfg.read_timeout_ms = 80;
+      int tlistener = ListenForTest(&tcfg.redis);
+      BackendChannel tchan(tcfg.redis, &pool);
+      FakeSink sink;
+      tchan.start(tcfg);
+      WaitUntil([&] { return tchan.isHealthy(); });
+      CoSocket tpeer(AcceptForTest(tlistener));
+      IoBuffer tinput(&pool);
+
+      // 1) Stay idle longer than read_timeout_ms (140ms > 80ms): must stay healthy
+      //    on the same connection without disconnecting.
+      co::co_poll(nullptr, 0, 140);
+      RP_REQUIRE(tchan.isHealthy());
+
+      // 2) After sitting idle 60ms (close to the 80ms timeout), submit a fresh
+      //    request and reply 50ms later (well within 80ms of submission).
+      co::co_poll(nullptr, 0, 60);
+      RP_REQUIRE(tchan.submit(&sink, MakeBufferChain(&pool, ping), 1));
+      RequireEqual(ReadBytes(&tpeer, &tinput, ping.size()), ping);
+      co::co_poll(nullptr, 0, 50);
+      RP_REQUIRE(tpeer.writeAll(MakeBufferChain(&pool, "+FRESH\r\n"), 2000).ok());
+      WaitUntil([&] { return sink.replies.size() == 1 || sink.failures > 0; });
+      RP_REQUIRE(sink.failures == 0);
+      RequireEqual(sink.replies.back(), "+FRESH\r\n");
+
+      // 3) Genuine backend stall must still time out and fail the pending sink.
+      RP_REQUIRE(tchan.submit(&sink, MakeBufferChain(&pool, ping), 1));
+      RequireEqual(ReadBytes(&tpeer, &tinput, ping.size()), ping);
+      WaitUntil([&] { return sink.failures == 1; });
+
+      tchan.stop();
+      WaitUntil([&] { return tchan.isStopped(); });
+      close(tlistener);
+    }
+
+    // Bug 3a regression: unterminated backend reply stream exceeding frame limits
+    // must fail the backend connection rather than growing redis_in_ without bound.
+    {
+      Config fcfg;
+      fcfg.max_request_bytes = 64;
+      fcfg.max_bulk_bytes = 64;
+      fcfg.max_client_output_bytes = 64;
+      int flistener = ListenForTest(&fcfg.redis);
+      BackendChannel fchan(fcfg.redis, &pool);
+      FakeSink fsink;
+      fchan.start(fcfg);
+      WaitUntil([&] { return fchan.isHealthy(); });
+      CoSocket fpeer(AcceptForTest(flistener));
+      IoBuffer finput(&pool);
+
+      RP_REQUIRE(fchan.submit(&fsink, MakeBufferChain(&pool, ping), 1));
+      RequireEqual(ReadBytes(&fpeer, &finput, ping.size()), ping);
+      const std::string unterminated = "+" + std::string(256, 'A');
+      RP_REQUIRE(fpeer.writeAll(MakeBufferChain(&pool, unterminated), 2000).ok());
+      WaitUntil([&] { return fsink.failures == 1; });
+
+      fchan.stop();
+      WaitUntil([&] { return fchan.isStopped(); });
+      close(flistener);
+    }
   });
   std::cout << "backend_channel_test passed\n";
 }

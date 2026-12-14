@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -44,6 +45,7 @@ class BackendChannel {
   struct PendingBatch {
     ReplySink* owner;
     uint32_t remaining_replies;
+    std::chrono::steady_clock::time_point sent_at;
   };
   enum class State : std::uint8_t { kStopped, kConnecting, kReady, kClosing };
 

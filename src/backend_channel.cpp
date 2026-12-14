@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -84,7 +85,15 @@ void BackendChannel::failConnection(const Status& status) {
 void BackendChannel::start(const Config& config) {
   if (!isStopped()) return;
   config_ = config;
-  reply_parser_.setLimits(config.max_bulk_bytes, config.max_array_elements, 8);
+  const std::size_t base_frame_limit =
+      std::max({config.max_request_bytes, config.max_bulk_bytes, config.max_client_output_bytes});
+  constexpr std::size_t kReplyFramingSlack = 64;
+  const std::size_t max_reply_frame_bytes =
+      base_frame_limit > std::numeric_limits<std::size_t>::max() - kReplyFramingSlack
+          ? std::numeric_limits<std::size_t>::max()
+          : base_frame_limit + kReplyFramingSlack;
+  reply_parser_.setLimits(config.max_bulk_bytes, config.max_array_elements, 8,
+                          max_reply_frame_bytes);
   stop_requested_ = false;
   state_ = State::kConnecting;
   co::schedule(co::make_task([this] { run(); }));
@@ -142,7 +151,8 @@ void BackendChannel::writerLoop() {
     do {
       auto batch = std::move(write_queue_.front());
       write_queue_.pop_front();
-      pending_queue_.push_back({batch.owner, batch.command_count});
+      pending_queue_.push_back(
+          {batch.owner, batch.command_count, std::chrono::steady_clock::now()});
       if (written < batch.bytes.size()) {
         Status st = socket_.writeRemaining(batch.bytes, written, config_.write_timeout_ms);
         if (!st.ok()) failConnection(st);
@@ -155,14 +165,39 @@ void BackendChannel::writerLoop() {
 
 void BackendChannel::readerLoop() {
   bool wait_before_read = false;
+  auto last_read_at = std::chrono::steady_clock::now();
+  int wait_timeout_ms = config_.read_timeout_ms;
   while (isHealthy()) {
     bool filled = false;
-    Status st = socket_.readSome(&redis_in_, config_.read_timeout_ms, wait_before_read, &filled);
+    bool timed_out = false;
+    Status st =
+        socket_.readSome(&redis_in_, wait_timeout_ms, wait_before_read, &filled, &timed_out);
     if (!isHealthy()) break;
     if (!st.ok()) {
+      if (timed_out) {
+        if (pending_queue_.empty() && redis_in_.readableBytes() == 0) {
+          wait_before_read = true;
+          wait_timeout_ms = config_.read_timeout_ms;
+          continue;
+        }
+        const auto anchor = pending_queue_.empty()
+                                ? last_read_at
+                                : std::max(pending_queue_.front().sent_at, last_read_at);
+        const auto deadline = anchor + std::chrono::milliseconds(config_.read_timeout_ms);
+        const auto now = std::chrono::steady_clock::now();
+        if (now < deadline) {
+          const auto remaining_ms =
+              std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+          wait_timeout_ms = remaining_ms > 0 ? static_cast<int>(remaining_ms) : 1;
+          wait_before_read = true;
+          continue;
+        }
+      }
       failConnection(st);
       break;
     }
+    last_read_at = std::chrono::steady_clock::now();
+    wait_timeout_ms = config_.read_timeout_ms;
     if (activity_counter_) ++(*activity_counter_);
     wait_before_read = !filled;
     while (isHealthy() && redis_in_.readableBytes() > 0) {

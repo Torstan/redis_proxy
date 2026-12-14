@@ -77,9 +77,7 @@ bool Apply(Config* cfg, const std::string& key, const std::string& value) {
   return false;
 }
 
-}  // namespace
-
-bool LoadConfigFile(const std::string& path, Config* out) {
+bool ParseConfigFile(const std::string& path, Config* out) {
   std::ifstream in(path);
   if (!in) {
     return false;
@@ -98,6 +96,15 @@ bool LoadConfigFile(const std::string& path, Config* out) {
       return false;
     }
   }
+  return true;
+}
+
+}  // namespace
+
+bool LoadConfigFile(const std::string& path, Config* out) {
+  if (!ParseConfigFile(path, out)) {
+    return false;
+  }
   std::string error;
   return ValidateConfig(*out, &error);
 }
@@ -115,7 +122,7 @@ bool LoadConfigFromArgs(int argc, char** argv, Config* out) {
     };
     std::string value;
     if (arg == "--config") {
-      if (!need_value(&value) || !LoadConfigFile(value, &cfg)) return false;
+      if (!need_value(&value) || !ParseConfigFile(value, &cfg)) return false;
     } else if (arg == "--listen") {
       if (!need_value(&value) || !Endpoint::parse(value, &cfg.listen)) {
         return false;

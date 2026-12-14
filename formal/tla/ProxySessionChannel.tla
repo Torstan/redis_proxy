@@ -17,7 +17,7 @@ CONSTANTS
   MaxCmdsPerSession,  \* e.g. 2
   MaxOutputItems,     \* e.g. 2 (models max_client_output_bytes backpressure)
   MaxReconnects,      \* e.g. 1 (bounds reconnect cycles)
-  FixIdleReadTimeout  \* TRUE = target contract; FALSE = reproduces current prod Bug 1
+  FixIdleReadTimeout  \* TRUE = fixed contract; FALSE = reproduces Bug 1 idle read_timeout_ms regression
 
 NoCh == "NONE_CH"
 NoSess == "NONE_SESS"

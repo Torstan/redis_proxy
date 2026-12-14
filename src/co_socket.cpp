@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 
 #include "co_routine.h"
@@ -154,14 +155,17 @@ Status CoSocket::connectTo(const Endpoint& endpoint, int timeout_ms) {
   return Status::Ok();
 }
 
-Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first, bool* filled) {
+Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first, bool* filled,
+                          bool* timed_out) {
   if (filled) *filled = false;
+  if (timed_out) *timed_out = false;
   bool should_wait = wait_first;
   for (;;) {
     if (should_wait) {
       const int ret = watcher_.waitRead(fd_, timeout_ms);
       if (ret < 0 && errno == EINTR) continue;
       if (ret <= 0) {
+        if (timed_out) *timed_out = (ret == 0);
         return Status::IoError("read timeout");
       }
     }
@@ -203,6 +207,10 @@ Status CoSocket::tryWrite(const BufferChain* const* chains, std::size_t count,
 Status CoSocket::writeRemaining(const BufferChain& chain, std::size_t offset, int timeout_ms) {
   const std::size_t total = chain.sliceCount();
   std::size_t index = 0;
+  const bool has_deadline = timeout_ms > 0;
+  const auto deadline =
+      has_deadline ? std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms)
+                   : std::chrono::steady_clock::time_point{};
   while (index < total) {
     const std::size_t slice_size = chain.sliceAt(index).size();
     if (offset >= slice_size) {
@@ -219,7 +227,15 @@ Status CoSocket::writeRemaining(const BufferChain& chain, std::size_t offset, in
       offset += n;
       continue;
     }
-    const int ret = watcher_.waitWrite(fd_, timeout_ms);
+    int wait_ms = timeout_ms;
+    if (has_deadline) {
+      const auto remaining_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    deadline - std::chrono::steady_clock::now())
+                                    .count();
+      if (remaining_ms <= 0) return Status::IoError("write timeout");
+      wait_ms = static_cast<int>(remaining_ms);
+    }
+    const int ret = watcher_.waitWrite(fd_, wait_ms);
     if (ret < 0 && errno == EINTR) continue;
     if (ret <= 0) return Status::IoError("write timeout");
   }
