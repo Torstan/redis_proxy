@@ -13,7 +13,7 @@ namespace redis_proxy {
 class BlockPool;
 
 class BufferBlock {
-public:
+ public:
   BufferBlock(BlockPool* pool, std::size_t capacity);
   ~BufferBlock();
 
@@ -29,10 +29,10 @@ public:
   void advanceEnd(std::size_t n);
   void consume(std::size_t n);
   void retain();
-  void release();
-  void reset();
+  void release() noexcept;
+  void reset() noexcept;
 
-private:
+ private:
   BlockPool* pool_;
   std::unique_ptr<char[]> data_;
   std::size_t capacity_;
@@ -42,10 +42,9 @@ private:
 };
 
 class BufferSlice {
-public:
+ public:
   BufferSlice() = default;
-  static BufferSlice retain(BufferBlock* block, std::size_t offset,
-                            std::size_t length);
+  static BufferSlice retain(BufferBlock* block, std::size_t offset, std::size_t length);
   BufferSlice(const BufferSlice& other);
   BufferSlice& operator=(const BufferSlice& other);
   BufferSlice(BufferSlice&& other) noexcept;
@@ -56,10 +55,9 @@ public:
   std::size_t size() const;
   bool empty() const;
 
-private:
-  BufferSlice(BufferBlock* block, std::size_t offset, std::size_t length,
-              bool add_ref);
-  void reset();
+ private:
+  BufferSlice(BufferBlock* block, std::size_t offset, std::size_t length, bool add_ref);
+  void reset() noexcept;
 
   BufferBlock* block_ = nullptr;
   std::size_t offset_ = 0;
@@ -67,7 +65,7 @@ private:
 };
 
 class BufferChain {
-public:
+ public:
   static constexpr std::size_t kInlineSlices = 2;
 
   BufferChain() = default;
@@ -83,7 +81,7 @@ public:
   const BufferSlice& sliceAt(std::size_t index) const;
   std::string toStringForTest() const;
 
-private:
+ private:
   BufferSlice inline_[kInlineSlices];
   std::size_t inline_count_ = 0;
   std::vector<BufferSlice> overflow_;
@@ -91,24 +89,23 @@ private:
 };
 
 class BlockPool {
-public:
+ public:
   static constexpr std::size_t kDefaultMaxFreeBlocks = 256;
 
-  explicit BlockPool(std::size_t block_size,
-                     std::size_t max_free_blocks = kDefaultMaxFreeBlocks);
+  explicit BlockPool(std::size_t block_size, std::size_t max_free_blocks = kDefaultMaxFreeBlocks);
   BufferBlock* acquire();
-  void recycle(BufferBlock* block);
+  void recycle(BufferBlock* block) noexcept;
   std::size_t blockSize() const;
   std::size_t freeCountForTest() const;
 
-private:
+ private:
   std::size_t block_size_;
   std::size_t max_free_blocks_;
   std::vector<std::unique_ptr<BufferBlock>> free_;
 };
 
 class IoBuffer {
-public:
+ public:
   explicit IoBuffer(BlockPool* pool);
   ~IoBuffer();
   IoBuffer(const IoBuffer&) = delete;
@@ -118,14 +115,14 @@ public:
   void commitWrite(std::size_t n);
   void append(std::string_view data);
   std::size_t readableBytes() const;
-  void clear();
+  void clear() noexcept;
   void consume(std::size_t n);
   // Valid until the next mutation. Repeated reads/consumes reuse linearization.
   std::string_view readableView();
   BufferChain slicePrefix(std::size_t n);
 
-private:
-  void resetLinearized();
+ private:
+  void resetLinearized() noexcept;
 
   BlockPool* pool_;
   std::deque<BufferBlock*> blocks_;

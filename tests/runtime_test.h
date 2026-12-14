@@ -1,17 +1,18 @@
 #pragma once
 
-#include "test_common.h"
-#include "co_routine.h"
-#include "task.h"
-#include "thread_worker.h"
-#include "conn_util/socket_utils.h"
-#include "redis_proxy/co_socket.h"
-
-#include <chrono>
-#include <functional>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#include <chrono>
+#include <functional>
+
+#include "co_routine.h"
+#include "conn_util/socket_utils.h"
+#include "redis_proxy/co_socket.h"
+#include "task.h"
+#include "test_common.h"
+#include "thread_worker.h"
 
 inline void WaitUntil(const std::function<bool()>& ready) {
   const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -35,19 +36,20 @@ inline void RunCoroutines(const std::function<void()>& test) {
   co::ThreadWorker loop(0);
   loop.run_loop(false);
   if (!context.done) {
-    co::co_eventloop([](void* arg) {
-      auto& ctx = *static_cast<Context*>(arg);
-      co::ThreadWorker(0).run_loop(false);
-      RP_REQUIRE(std::chrono::steady_clock::now() < ctx.end);
-      return ctx.done ? -1 : 0;
-    }, &context);
+    co::co_eventloop(
+        [](void* arg) {
+          auto& ctx = *static_cast<Context*>(arg);
+          co::ThreadWorker(0).run_loop(false);
+          RP_REQUIRE(std::chrono::steady_clock::now() < ctx.end);
+          return ctx.done ? -1 : 0;
+        },
+        &context);
   }
   loop.run_loop(false);
 }
 
 inline int ListenForTest(redis_proxy::Endpoint* endpoint) {
-  const int fd = conn_util::CreateTcpListenSocket(
-      redis_proxy::Endpoint("127.0.0.1", 0), 8);
+  const int fd = conn_util::CreateTcpListenSocket(redis_proxy::Endpoint("127.0.0.1", 0), 8);
   RP_REQUIRE(fd >= 0);
   sockaddr_in addr{};
   socklen_t len = sizeof(addr);
@@ -64,8 +66,8 @@ inline int AcceptForTest(int listener) {
   return fd;
 }
 
-inline std::string ReadBytes(redis_proxy::CoSocket* socket,
-                              redis_proxy::IoBuffer* input, std::size_t size) {
+inline std::string ReadBytes(redis_proxy::CoSocket* socket, redis_proxy::IoBuffer* input,
+                             std::size_t size) {
   while (input->readableBytes() < size) {
     RP_REQUIRE(socket->readSome(input, 2000).ok());
   }

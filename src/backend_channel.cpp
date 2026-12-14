@@ -1,23 +1,21 @@
 #include "redis_proxy/backend_channel.h"
 
-#include "co_routine.h"
-#include "conn_util/socket_utils.h"
-#include "task.h"
-
 #include <algorithm>
 #include <array>
 #include <unordered_set>
 #include <utility>
+#include <vector>
+
+#include "co_routine.h"
+#include "conn_util/socket_utils.h"
+#include "task.h"
 
 namespace redis_proxy {
 
-BackendChannel::BackendChannel(Endpoint endpoint, BlockPool* pool,
-                               uint32_t* activity_counter)
-    : endpoint_(std::move(endpoint)), redis_in_(pool),
-      activity_counter_(activity_counter) {}
+BackendChannel::BackendChannel(Endpoint endpoint, BlockPool* pool, uint32_t* activity_counter)
+    : endpoint_(std::move(endpoint)), redis_in_(pool), activity_counter_(activity_counter) {}
 
-bool BackendChannel::submit(ReplySink* owner, BufferChain bytes,
-                            uint32_t command_count) {
+bool BackendChannel::submit(ReplySink* owner, BufferChain bytes, uint32_t command_count) {
   if (!isHealthy() || command_count == 0) return false;
   write_queue_.push_back({owner, std::move(bytes), command_count});
   queued_commands_ += command_count;
@@ -69,9 +67,14 @@ void BackendChannel::failConnection(const Status& status) {
   state_ = State::kClosing;
   socket_.shutdown();
   writer_signal_.notify();
-  std::unordered_set<ReplySink*> owners;
-  for (const auto& batch : write_queue_) if (batch.owner) owners.insert(batch.owner);
-  for (const auto& batch : pending_queue_) if (batch.owner) owners.insert(batch.owner);
+  std::unordered_set<ReplySink*> seen;
+  std::vector<ReplySink*> owners;
+  for (const auto& batch : write_queue_) {
+    if (batch.owner && seen.insert(batch.owner).second) owners.push_back(batch.owner);
+  }
+  for (const auto& batch : pending_queue_) {
+    if (batch.owner && seen.insert(batch.owner).second) owners.push_back(batch.owner);
+  }
   write_queue_.clear();
   pending_queue_.clear();
   queued_commands_ = 0;
@@ -154,8 +157,7 @@ void BackendChannel::readerLoop() {
   bool wait_before_read = false;
   while (isHealthy()) {
     bool filled = false;
-    Status st = socket_.readSome(&redis_in_, config_.read_timeout_ms,
-                                 wait_before_read, &filled);
+    Status st = socket_.readSome(&redis_in_, config_.read_timeout_ms, wait_before_read, &filled);
     if (!isHealthy()) break;
     if (!st.ok()) {
       failConnection(st);

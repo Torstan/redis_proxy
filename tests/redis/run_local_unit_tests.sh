@@ -93,3 +93,16 @@ PROXY_PID=$!
 wait_for_ping "redis_proxy" "${PROXY_PID}" "${PROXY_PORT}" "${PROXY_LOG}"
 
 bash "${ROOT}/tests/redis/run_unit_tests.sh" "${HOST}" "${PROXY_PORT}"
+
+if [[ -n "${PROXY_PID}" ]]; then
+  kill "${PROXY_PID}" 2>/dev/null || true
+  wait "${PROXY_PID}" 2>/dev/null || true
+  PROXY_PID=""
+fi
+
+SANITIZER_RE="ERROR: AddressSanitizer|ERROR: LeakSanitizer|WARNING: ThreadSanitizer|SUMMARY: UndefinedBehaviorSanitizer|runtime error:"
+if grep -E -q "${SANITIZER_RE}" "${PROXY_LOG}" 2>/dev/null; then
+  echo "FAIL [sanitizer]: detected sanitizer report in redis_proxy log" >&2
+  grep -E -n -C 3 "${SANITIZER_RE}" "${PROXY_LOG}" >&2 || true
+  exit 1
+fi

@@ -1,10 +1,11 @@
 #include "redis_proxy/config.h"
-#include "conn_util/endpoint.h"
-#include "test_common.h"
 
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+
+#include "conn_util/endpoint.h"
+#include "test_common.h"
 
 int main() {
   redis_proxy::Endpoint ep;
@@ -41,12 +42,10 @@ int main() {
   RP_REQUIRE(cfg.max_pipeline_commands_per_read == 16);
   RP_REQUIRE(cfg.max_client_output_bytes == 8192);
 
-  const char* argv[] = {"redis_proxy", "--config", path, "--workers", "4",
-                        "--backend-conns", "2", "--listen",
-                        "127.0.0.1:6390"};
+  const char* argv[] = {"redis_proxy",     "--config", path,       "--workers",     "4",
+                        "--backend-conns", "2",        "--listen", "127.0.0.1:6390"};
   redis_proxy::Config cli_cfg;
-  RP_REQUIRE(
-      redis_proxy::LoadConfigFromArgs(9, const_cast<char**>(argv), &cli_cfg));
+  RP_REQUIRE(redis_proxy::LoadConfigFromArgs(9, const_cast<char**>(argv), &cli_cfg));
   RP_REQUIRE(cli_cfg.workers == 4);
   RP_REQUIRE(cli_cfg.backend_conns_per_worker == 2);
   RP_REQUIRE(cli_cfg.listen.port() == 6390);
@@ -76,8 +75,7 @@ int main() {
 
   const char* bad_redis_argv[] = {"redis_proxy", "--redis", "badhost:6380"};
   redis_proxy::Config bad_cli;
-  RP_REQUIRE(!redis_proxy::LoadConfigFromArgs(
-      3, const_cast<char**>(bad_redis_argv), &bad_cli));
+  RP_REQUIRE(!redis_proxy::LoadConfigFromArgs(3, const_cast<char**>(bad_redis_argv), &bad_cli));
 
   std::remove(path);
   std::cout << "config_test passed\n";

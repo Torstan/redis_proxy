@@ -5,12 +5,10 @@
 
 namespace redis_proxy {
 
-BackendPool::BackendPool(const Config& config, BlockPool* pool,
-                         uint32_t* activity_counter)
+BackendPool::BackendPool(const Config& config, BlockPool* pool, uint32_t* activity_counter)
     : config_(config), pool_(pool) {
   for (int i = 0; i < config_.backend_conns_per_worker; ++i) {
-    channels_.push_back(
-        std::make_unique<BackendChannel>(config_.redis, pool_, activity_counter));
+    channels_.push_back(std::make_unique<BackendChannel>(config_.redis, pool_, activity_counter));
   }
 }
 
@@ -25,7 +23,8 @@ void BackendPool::stop() {
 }
 
 bool BackendPool::isStopped() const {
-  for (const auto& channel : channels_) if (!channel->isStopped()) return false;
+  for (const auto& channel : channels_)
+    if (!channel->isStopped()) return false;
   return true;
 }
 
@@ -45,11 +44,10 @@ BackendChannel* BackendPool::select(BackendChannel* current) {
   return best;
 }
 
-BackendChannel* BackendPool::submit(ReplySink* owner, BackendChannel* current,
-                                    BufferChain bytes, uint32_t command_count) {
+BackendChannel* BackendPool::submit(ReplySink* owner, BackendChannel* current, BufferChain bytes,
+                                    uint32_t command_count) {
   BackendChannel* channel = select(current);
-  return channel && channel->submit(owner, std::move(bytes), command_count)
-             ? channel : nullptr;
+  return channel && channel->submit(owner, std::move(bytes), command_count) ? channel : nullptr;
 }
 
 BackendChannel* BackendPool::channelForTest(std::size_t index) {

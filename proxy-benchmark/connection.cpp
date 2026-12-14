@@ -1,16 +1,17 @@
 #include "connection.h"
 
-#include "conn_util/socket_utils.h"
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <climits>
 #include <limits>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/uio.h>
-#include <unistd.h>
+
+#include "conn_util/socket_utils.h"
 
 namespace benchmark {
 namespace {
@@ -19,11 +20,13 @@ constexpr size_t kBatchFrames = std::min<size_t>(128, IOV_MAX);
 constexpr size_t kIoBudget = 256 * 1024;
 constexpr size_t kHeaderLimit = 64 * 1024;
 
-enum class ParseStatus { kOk, kNeedMore, kError };
+enum class ParseStatus : std::uint8_t { kOk, kNeedMore, kError };
 
-bool wouldBlock() {
-  return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+bool hasEvent(short revents, int mask) {
+  return (static_cast<unsigned>(revents) & static_cast<unsigned>(mask)) != 0;
 }
+
+bool wouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 
 // Stream-consume any valid RESP2 reply in O(1) memory across recv boundaries.
 // Top-level header parsing leaves items_left/bulk_left at 0 until complete so
@@ -34,7 +37,8 @@ ParseStatus consumeReply(std::string_view& bytes, std::uint64_t& items_left,
     if (bulk_left > 0) {
       const size_t n = std::min<std::uint64_t>(bytes.size(), bulk_left);
       if (n == 0) return ParseStatus::kNeedMore;
-      if (bulk_left >= 2 && bulk_left - 2 < n && bytes[bulk_left - 2] != '\r') return ParseStatus::kError;
+      if (bulk_left >= 2 && bulk_left - 2 < n && bytes[bulk_left - 2] != '\r')
+        return ParseStatus::kError;
       if (n == bulk_left && bytes[n - 1] != '\n') return ParseStatus::kError;
       bytes.remove_prefix(n);
       bulk_left -= n;
@@ -43,7 +47,8 @@ ParseStatus consumeReply(std::string_view& bytes, std::uint64_t& items_left,
     }
     if (bytes.empty()) return ParseStatus::kNeedMore;
     const auto lf = bytes.find('\n');
-    if (lf == bytes.npos) return bytes.size() < kHeaderLimit ? ParseStatus::kNeedMore : ParseStatus::kError;
+    if (lf == bytes.npos)
+      return bytes.size() < kHeaderLimit ? ParseStatus::kNeedMore : ParseStatus::kError;
     if (lf < 2 || lf >= kHeaderLimit || bytes[lf - 1] != '\r') return ParseStatus::kError;
 
     const bool top_level = (items_left == 0);
@@ -78,7 +83,8 @@ ParseStatus consumeReply(std::string_view& bytes, std::uint64_t& items_left,
       if (!top_level) --items_left;
       if (count > 0) {
         const auto add = static_cast<std::uint64_t>(count);
-        if (add > std::numeric_limits<std::uint64_t>::max() - items_left) return ParseStatus::kError;
+        if (add > std::numeric_limits<std::uint64_t>::max() - items_left)
+          return ParseStatus::kError;
         items_left += add;
       }
     } else {
@@ -91,7 +97,8 @@ ParseStatus consumeReply(std::string_view& bytes, std::uint64_t& items_left,
 }  // namespace
 
 Connection::Connection(const Options& options, const Workload& workload)
-    : options_(options), workload_(workload),
+    : options_(options),
+      workload_(workload),
       frame_bytes_(workload.frameBytes()),
       timeout_(options.timeout_ms) {}
 
@@ -99,9 +106,7 @@ Connection::~Connection() {
   if (fd_ >= 0) ::close(fd_);
 }
 
-short Connection::events() const {
-  return POLLIN | (connecting_ || write_blocked_ ? POLLOUT : 0);
-}
+short Connection::events() const { return POLLIN | (connecting_ || write_blocked_ ? POLLOUT : 0); }
 
 size_t Connection::capacity() const {
   return ready() && !write_blocked_ && outstanding_ == 0 ? options_.pipeline_len : 0;
@@ -169,12 +174,11 @@ void Connection::tick(Time now, bool allow_connect, Timeline& stats) {
   close(now, stats);
 }
 
-size_t Connection::send(size_t permits, Time now, std::mt19937_64& rng,
-                        Timeline& stats, std::vector<std::string>& frame_heads) {
+size_t Connection::send(size_t permits, Time now, std::mt19937_64& rng, Timeline& stats,
+                        std::vector<std::string>& frame_heads) {
   const size_t budget = std::min(permits, capacity());
   const bool dynamic = workload_.hasPlaceholders();
-  const size_t batch_limit = std::min(kBatchFrames,
-                                     std::max<size_t>(1, kIoBudget / frame_bytes_));
+  const size_t batch_limit = std::min(kBatchFrames, std::max<size_t>(1, kIoBudget / frame_bytes_));
   size_t started = 0;
   while (started < budget) {
     const size_t count = std::min(budget - started, batch_limit);
@@ -197,8 +201,10 @@ size_t Connection::send(size_t permits, Time now, std::mt19937_64& rng,
     const ssize_t n = count == 1 ? ::write(fd(), vec[0].iov_base, vec[0].iov_len)
                                  : ::writev(fd(), vec, static_cast<int>(count));
     if (n <= 0) {
-      if (n < 0 && wouldBlock()) write_blocked_ = true;
-      else close(now, stats);
+      if (n < 0 && wouldBlock())
+        write_blocked_ = true;
+      else
+        close(now, stats);
       break;
     }
     const size_t complete = static_cast<size_t>(n) / frame_bytes_;
@@ -263,8 +269,10 @@ bool Connection::parseReplies(std::string_view bytes, Time now, Timeline& stats)
     }
     --outstanding_;
   }
-  if (buffered) incomplete_reply_.erase(0, incomplete_reply_.size() - bytes.size());
-  else if (!bytes.empty()) incomplete_reply_.assign(bytes.data(), bytes.size());
+  if (buffered)
+    incomplete_reply_.erase(0, incomplete_reply_.size() - bytes.size());
+  else if (!bytes.empty())
+    incomplete_reply_.assign(bytes.data(), bytes.size());
   return true;
 }
 
@@ -277,14 +285,14 @@ void Connection::readReplies(short revents, Time now, Timeline& stats) {
       if (read_bytes > 0) now = Clock::now();
       if (parseReplies({data, static_cast<size_t>(n)}, now, stats)) {
         read_bytes += static_cast<size_t>(n);
-        if (outstanding_ == 0 && !(revents & (POLLERR | POLLHUP))) return;
+        if (outstanding_ == 0 && !hasEvent(revents, POLLERR | POLLHUP)) return;
         continue;
       }
       close(now, stats);
       return;
     }
     if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && wouldBlock() && !(revents & (POLLERR | POLLHUP))) return;
+    if (n < 0 && wouldBlock() && !hasEvent(revents, POLLERR | POLLHUP)) return;
     close(now, stats);
     return;
   }
@@ -292,7 +300,7 @@ void Connection::readReplies(short revents, Time now, Timeline& stats) {
 
 void Connection::onEvents(short revents, Time now, Timeline& stats) {
   if (!revents || fd() < 0) return;
-  if ((revents & POLLNVAL) || expired(now)) {
+  if (hasEvent(revents, POLLNVAL) || expired(now)) {
     close(now, stats);
     return;
   }
@@ -306,11 +314,13 @@ void Connection::onEvents(short revents, Time now, Timeline& stats) {
     }
     connecting_ = false;
   }
-  if (revents & (POLLIN | POLLERR | POLLHUP)) readReplies(revents, now, stats);
-  if (ready() && (revents & POLLOUT) && write_blocked_) {
+  if (hasEvent(revents, POLLIN | POLLERR | POLLHUP)) readReplies(revents, now, stats);
+  if (ready() && hasEvent(revents, POLLOUT) && write_blocked_) {
     const Time before_write = Clock::now();
-    if (expired(before_write)) close(before_write, stats);
-    else finishPartial(before_write, stats);
+    if (expired(before_write))
+      close(before_write, stats);
+    else
+      finishPartial(before_write, stats);
   }
 }
 

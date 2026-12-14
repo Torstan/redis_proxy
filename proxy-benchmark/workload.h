@@ -1,7 +1,5 @@
 #pragma once
 
-#include "conn_util/endpoint.h"
-
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
@@ -9,10 +7,12 @@
 #include <string_view>
 #include <vector>
 
+#include "conn_util/endpoint.h"
+
 namespace benchmark {
 
 struct CustomPlaceholder {
-  enum class Kind { RandInt, RandStr };
+  enum class Kind : std::uint8_t { RandInt, RandStr };
   Kind kind = Kind::RandInt;
   std::size_t offset = 0;
   std::size_t length = 0;
@@ -39,7 +39,7 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error);
 void usage(std::ostream& out);
 
 class Workload {
-public:
+ public:
   explicit Workload(const Options& options);
 
   std::size_t frameBytes() const { return head_.size(); }
@@ -48,7 +48,7 @@ public:
   // Returned view remains valid until scratch is reused (or forever when static).
   std::string_view frame(std::size_t seed, std::string& scratch) const;
 
-private:
+ private:
   std::string head_;
   std::string value_pool_;
   std::vector<CustomPlaceholder> placeholders_;

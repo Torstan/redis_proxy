@@ -29,34 +29,30 @@ uint32_t BufferBlock::refcount() const { return refcount_; }
 
 void BufferBlock::advanceEnd(std::size_t n) { end_ += n; }
 
-void BufferBlock::consume(std::size_t n) {
-  begin_ = std::min(end_, begin_ + n);
-}
+void BufferBlock::consume(std::size_t n) { begin_ = std::min(end_, begin_ + n); }
 
 void BufferBlock::retain() { ++refcount_; }
 
-void BufferBlock::release() {
+void BufferBlock::release() noexcept {
   if (--refcount_ == 0) {
     pool_->recycle(this);
   }
 }
 
-void BufferBlock::reset() {
+void BufferBlock::reset() noexcept {
   begin_ = 0;
   end_ = 0;
   refcount_ = 1;
 }
 
-BufferSlice::BufferSlice(BufferBlock* block, std::size_t offset,
-                         std::size_t length, bool add_ref)
+BufferSlice::BufferSlice(BufferBlock* block, std::size_t offset, std::size_t length, bool add_ref)
     : block_(block), offset_(offset), length_(length) {
   if (block_ && add_ref) {
     block_->retain();
   }
 }
 
-BufferSlice BufferSlice::retain(BufferBlock* block, std::size_t offset,
-                                std::size_t length) {
+BufferSlice BufferSlice::retain(BufferBlock* block, std::size_t offset, std::size_t length) {
   return BufferSlice(block, offset, length, true);
 }
 
@@ -96,7 +92,7 @@ BufferSlice& BufferSlice::operator=(BufferSlice&& other) noexcept {
 
 BufferSlice::~BufferSlice() { reset(); }
 
-void BufferSlice::reset() {
+void BufferSlice::reset() noexcept {
   if (block_) {
     block_->release();
   }
@@ -104,9 +100,7 @@ void BufferSlice::reset() {
   length_ = 0;
 }
 
-const char* BufferSlice::data() const {
-  return block_ ? block_->data() + offset_ : nullptr;
-}
+const char* BufferSlice::data() const { return block_ ? block_->data() + offset_ : nullptr; }
 
 std::size_t BufferSlice::size() const { return length_; }
 
@@ -161,9 +155,7 @@ std::size_t BufferChain::size() const { return total_; }
 
 bool BufferChain::empty() const { return total_ == 0; }
 
-std::size_t BufferChain::sliceCount() const {
-  return inline_count_ + overflow_.size();
-}
+std::size_t BufferChain::sliceCount() const { return inline_count_ + overflow_.size(); }
 
 const BufferSlice& BufferChain::sliceAt(std::size_t index) const {
   return index < kInlineSlices ? inline_[index] : overflow_[index - kInlineSlices];
@@ -183,7 +175,9 @@ std::string BufferChain::toStringForTest() const {
 }
 
 BlockPool::BlockPool(std::size_t block_size, std::size_t max_free_blocks)
-    : block_size_(block_size), max_free_blocks_(max_free_blocks) {}
+    : block_size_(block_size), max_free_blocks_(max_free_blocks) {
+  free_.reserve(max_free_blocks_);
+}
 
 BufferBlock* BlockPool::acquire() {
   if (free_.empty()) {
@@ -195,13 +189,17 @@ BufferBlock* BlockPool::acquire() {
   return block.release();
 }
 
-void BlockPool::recycle(BufferBlock* block) {
+void BlockPool::recycle(BufferBlock* block) noexcept {
   if (free_.size() >= max_free_blocks_) {
     delete block;
     return;
   }
   block->reset();
-  free_.emplace_back(block);
+  try {
+    free_.emplace_back(block);
+  } catch (...) {
+    delete block;
+  }
 }
 
 std::size_t BlockPool::blockSize() const { return block_size_; }
@@ -212,7 +210,7 @@ IoBuffer::IoBuffer(BlockPool* pool) : pool_(pool) {}
 
 IoBuffer::~IoBuffer() { clear(); }
 
-void IoBuffer::resetLinearized() {
+void IoBuffer::resetLinearized() noexcept {
   constexpr std::size_t kMaxRetainedLinearized = 64 * 1024;
   linearized_.clear();
   if (linearized_.capacity() > kMaxRetainedLinearized) {
@@ -222,7 +220,7 @@ void IoBuffer::resetLinearized() {
   linearized_bytes_ = 0;
 }
 
-void IoBuffer::clear() {
+void IoBuffer::clear() noexcept {
   for (auto* block : blocks_) block->release();
   blocks_.clear();
   readable_bytes_ = 0;
@@ -253,9 +251,7 @@ void IoBuffer::append(std::string_view data) {
   }
 }
 
-std::size_t IoBuffer::readableBytes() const {
-  return readable_bytes_;
-}
+std::size_t IoBuffer::readableBytes() const { return readable_bytes_; }
 
 void IoBuffer::consume(std::size_t n) {
   n = std::min(n, readable_bytes_);
@@ -266,8 +262,7 @@ void IoBuffer::consume(std::size_t n) {
     } else {
       linearized_offset_ += n;
       linearized_bytes_ -= n;
-      if (linearized_offset_ >= 64 * 1024 &&
-          linearized_offset_ >= linearized_.size() / 2) {
+      if (linearized_offset_ >= 64 * 1024 && linearized_offset_ >= linearized_.size() / 2) {
         linearized_.erase(0, linearized_offset_);
         linearized_offset_ = 0;
       }
@@ -298,12 +293,10 @@ std::string_view IoBuffer::readableView() {
   if (readable_bytes_ == 0) return {};
   if (blocks_.front()->size() == readable_bytes_) {
     if (linearized_bytes_ > 0) resetLinearized();
-    return std::string_view(blocks_.front()->data() + blocks_.front()->begin(),
-                            readable_bytes_);
+    return std::string_view(blocks_.front()->data() + blocks_.front()->begin(), readable_bytes_);
   }
   if (linearized_bytes_ < readable_bytes_) {
-    if (linearized_offset_ > 0 &&
-        linearized_offset_ >= linearized_.size() / 2) {
+    if (linearized_offset_ > 0 && linearized_offset_ >= linearized_.size() / 2) {
       linearized_.erase(0, linearized_offset_);
       linearized_offset_ = 0;
     }
@@ -322,8 +315,7 @@ std::string_view IoBuffer::readableView() {
     }
     linearized_bytes_ = readable_bytes_;
   }
-  return std::string_view(linearized_).substr(linearized_offset_,
-                                              linearized_bytes_);
+  return std::string_view(linearized_).substr(linearized_offset_, linearized_bytes_);
 }
 
 BufferChain IoBuffer::slicePrefix(std::size_t n) {

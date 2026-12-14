@@ -1,19 +1,19 @@
 #pragma once
 
-#include "metrics.h"
-#include "workload.h"
-
 #include <deque>
 #include <random>
 #include <string>
 #include <vector>
+
+#include "metrics.h"
+#include "workload.h"
 
 namespace benchmark {
 
 // One I/O thread owns this socket and waits for events across all its connections.
 // Socket operations are nonblocking.
 class Connection {
-public:
+ public:
   Connection(const Options& options, const Workload& workload);
   ~Connection();
   Connection(const Connection&) = delete;
@@ -26,10 +26,10 @@ public:
   Time nextCheck(bool allow_connect) const;
   void tick(Time now, bool allow_connect, Timeline& stats);
   void onEvents(short revents, Time now, Timeline& stats);
-  size_t send(size_t permits, Time now, std::mt19937_64& rng,
-              Timeline& stats, std::vector<std::string>& frame_heads);
+  size_t send(size_t permits, Time now, std::mt19937_64& rng, Timeline& stats,
+              std::vector<std::string>& frame_heads);
 
-private:
+ private:
   // Frames started by one writev share a timestamp, but are settled separately.
   struct Starts {
     Time at;

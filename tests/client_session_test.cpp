@@ -1,9 +1,10 @@
 #include "redis_proxy/client_session.h"
-#include "runtime_test.h"
 
 #include <csignal>
 #include <iostream>
 #include <memory>
+
+#include "runtime_test.h"
 
 int main() {
   std::signal(SIGPIPE, SIG_IGN);
@@ -28,22 +29,20 @@ int main() {
       conn_util::SetNonBlocking(fds[0]);
       conn_util::SetNonBlocking(fds[1]);
       bool finished = false;
-      auto session = std::make_unique<ClientSession>(fds[0], cfg, &rules,
-                                                      &backends, &pool);
+      auto session = std::make_unique<ClientSession>(fds[0], cfg, &rules, &backends, &pool);
       session->start([&](ClientSession*) {
         RP_REQUIRE(!co::co_is_enable_sys_hook());
         finished = true;
       });
       CoSocket client(fds[1]);
       IoBuffer client_input(&pool);
-      const std::string request = invalid_suffix ? ping + "*1\r\n$4\r\nAUTH\r\n"
-                                                : ping + ping + ping;
+      const std::string request =
+          invalid_suffix ? ping + "*1\r\n$4\r\nAUTH\r\n" : ping + ping + ping;
       RP_REQUIRE(client.writeAll(MakeBufferChain(&pool, request), 2000).ok());
       if (half_close) ::shutdown(client.fd(), SHUT_WR);
       const auto expected = invalid_suffix ? ping : ping + ping + ping;
       RequireEqual(ReadBytes(&backend, &backend_input, expected.size()), expected);
-      const std::string replies = invalid_suffix ? "+PONG\r\n" :
-                                                   "+PONG\r\n+PONG\r\n+PONG\r\n";
+      const std::string replies = invalid_suffix ? "+PONG\r\n" : "+PONG\r\n+PONG\r\n+PONG\r\n";
       RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, replies), 2000).ok());
       std::string expected_reply = replies;
       if (invalid_suffix) expected_reply += "-ERR proxy rejected command\r\n";
@@ -66,23 +65,23 @@ int main() {
     Config recovery_config = cfg;
     recovery_config.max_request_bytes = 128;
     bool recovery_finished = false;
-    auto recovery = std::make_unique<ClientSession>(
-        recovery_fds[0], recovery_config, &rules, &backends, &pool);
+    auto recovery =
+        std::make_unique<ClientSession>(recovery_fds[0], recovery_config, &rules, &backends, &pool);
     recovery->start([&](ClientSession*) { recovery_finished = true; });
     CoSocket recovery_client(recovery_fds[1]);
     IoBuffer recovery_input(&pool);
-    const std::string rejected =
-        "*2\r\n$10\r\nSMISMEMBER\r\n$1\r\ns\r\n";
-    RP_REQUIRE(recovery_client.writeAll(
-        MakeBufferChain(&pool, ping + rejected + ping), 2000).ok());
+    const std::string rejected = "*2\r\n$10\r\nSMISMEMBER\r\n$1\r\ns\r\n";
+    std::string recovery_pipeline = ping;
+    recovery_pipeline += rejected;
+    recovery_pipeline += ping;
+    RP_REQUIRE(recovery_client.writeAll(MakeBufferChain(&pool, recovery_pipeline), 2000).ok());
     RequireEqual(ReadBytes(&backend, &backend_input, ping.size()), ping);
     RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, "+PONG\r\n"), 2000).ok());
     RequireEqual(ReadBytes(&backend, &backend_input, ping.size()), ping);
     RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, "+PONG\r\n"), 2000).ok());
-    const std::string expected_replies =
-        "+PONG\r\n-ERR wrong number of arguments\r\n+PONG\r\n";
-    RequireEqual(ReadBytes(&recovery_client, &recovery_input,
-                           expected_replies.size()), expected_replies);
+    const std::string expected_replies = "+PONG\r\n-ERR wrong number of arguments\r\n+PONG\r\n";
+    RequireEqual(ReadBytes(&recovery_client, &recovery_input, expected_replies.size()),
+                 expected_replies);
     recovery_client.close();
     WaitUntil([&] { return recovery_finished; });
     recovery.reset();
@@ -97,8 +96,8 @@ int main() {
     limited.start([&](ClientSession*) { finished = true; });
     CoSocket client(fds[1]);
     IoBuffer input(&pool);
-    RP_REQUIRE(client.writeAll(MakeBufferChain(&pool,
-        "*2\r\n$3\r\nGET\r\n$1\r\nx\r\n"), 2000).ok());
+    RP_REQUIRE(
+        client.writeAll(MakeBufferChain(&pool, "*2\r\n$3\r\nGET\r\n$1\r\nx\r\n"), 2000).ok());
     const std::string error = "-ERR proxy protocol error\r\n";
     RequireEqual(ReadBytes(&client, &input, error.size()), error);
     WaitUntil([&] { return finished; });
@@ -201,8 +200,7 @@ int main() {
       ReadBytes(&backend, &backend_input, ping.size());
       const std::string second_reply = "+SECOND\r\n";
       RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, second_reply), 2000).ok());
-      RequireEqual(ReadBytes(&partial_client, &partial_in,
-                             big_reply.size() + second_reply.size()),
+      RequireEqual(ReadBytes(&partial_client, &partial_in, big_reply.size() + second_reply.size()),
                    big_reply + second_reply);
       partial_client.close();
       WaitUntil([&] { return partial_finished; });
@@ -221,13 +219,11 @@ int main() {
       draining.start([&](ClientSession*) { drain_finished = true; });
       CoSocket drain_client(drain_fds[1]);
       IoBuffer drain_in(&pool);
-      RP_REQUIRE(drain_client.writeAll(
-          MakeBufferChain(&pool, ping + "BAD\r\n"), 2000).ok());
+      RP_REQUIRE(drain_client.writeAll(MakeBufferChain(&pool, ping + "BAD\r\n"), 2000).ok());
       ReadBytes(&backend, &backend_input, ping.size());
       RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, "+PONG\r\n"), 2000).ok());
       const std::string expected_drain = "+PONG\r\n-ERR proxy protocol error\r\n";
-      RequireEqual(ReadBytes(&drain_client, &drain_in, expected_drain.size()),
-                   expected_drain);
+      RequireEqual(ReadBytes(&drain_client, &drain_in, expected_drain.size()), expected_drain);
       WaitUntil([&] { return drain_finished; });
       drain_client.close();
     }

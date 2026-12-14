@@ -1,15 +1,16 @@
 #include "redis_proxy/proxy_server.h"
 
-#include "co_routine.h"
-#include "conn_util/socket_utils.h"
-#include "thread_worker.h"
+#include <poll.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <csignal>
 #include <iostream>
-#include <poll.h>
 #include <utility>
-#include <unistd.h>
+
+#include "co_routine.h"
+#include "conn_util/socket_utils.h"
+#include "thread_worker.h"
 
 namespace redis_proxy {
 

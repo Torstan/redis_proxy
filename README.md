@@ -23,6 +23,8 @@ cmake --build build -j
 | `REDIS_PROXY_USE_JEMALLOC` | `ON` | 在构建目录内编译并链接仓库中的 jemalloc（不修改 `thirdparty/jemalloc`）。构建脚本使用 `make`，缺少 `configure` 时还需要 Autoconf。上面的快速构建示例关闭了此选项。 |
 | `REDIS_PROXY_BUILD_TESTS` | `ON` | 构建测试程序。 |
 | `REDIS_PROXY_BUILD_BENCH` | `ON` | 构建按批次往返的 `proxy_bench` 和固定 QPS 的 `proxy-benchmark`。 |
+| `REDIS_PROXY_WERROR` | `ON` | 对项目自有目标启用严格编译器告警并将告警视为错误（`-Werror`，隔离 `thirdparty/`）。 |
+| `REDIS_PROXY_SANITIZER` | `none` | Sanitizer 模式：`none`、`asan`、`ubsan`、`asan_ubsan` 或 `tsan`（不可与 `REDIS_PROXY_USE_JEMALLOC=ON` 联用）。 |
 
 ## 本地运行
 
@@ -98,13 +100,29 @@ backend_conns_per_worker = 1
 
 ## 测试与压测
 
-完整测试需要 Bash、`tclsh`、`redis-server`（以及可选的 Python 3，用于运行 `proxy-benchmark` 的 CLI 集成测试）。在仓库根目录运行以下命令构建并执行全部测试：
+完整测试需要 Bash、`tclsh`、`redis-server`、`clang-format` 与 `clang-tidy`（macOS 可通过 `brew install llvm` 安装 `clang-tidy`，Linux 可通过 `apt install clang-tidy` 安装），以及 Python 3（用于运行 `clang-tidy` 并发检查与 `proxy-benchmark` 的 CLI 集成测试）。在仓库根目录运行以下命令构建并执行全部测试与 Lint 门禁：
 
 ```bash
 make test
 ```
 
-该命令通过 CTest 运行 C++ 单元与集成用例、`proxy-benchmark` 单元与 CLI 用例、已注册的 libco 用例以及 Redis 单元测试（`redis_unit_tests`）。Redis 单元测试会自动启动隔离的临时 `redis-server` 和 `redis_proxy`（使用系统分配的本机空闲端口），并在测试结束后关闭进程、清理临时目录。
+该命令在严格编译器告警（`-Werror`，仅作用于本项目目标，隔离 `thirdparty/`）下构建项目并生成 `build/compile_commands.json`，通过 CTest 运行 C++ 单元与集成用例、`proxy-benchmark` 单元与 CLI 用例、Lint 自测用例（`lint_self_test`）、已注册的 libco 用例以及 Redis 单元测试（`redis_unit_tests`），随后执行全仓 C++ 格式校验（`.clang-format`）与 `clang-tidy` 静态分析（`.clang-tidy`）。Redis 单元测试会自动启动隔离的临时 `redis-server` 和 `redis_proxy`（使用系统分配的本机空闲端口），并在测试结束后关闭进程、核对代理日志无 Sanitizer 报告并清理临时目录。
+
+单独执行代码格式化或静态检查（覆盖 `include/`、`src/`、`tests/` 与 `proxy-benchmark/`）：
+
+```bash
+make format
+make lint
+```
+
+运行 ASan / UBSan / TSan 构建与全量 CTest（使用独立构建目录 `build-asan`、`build-ubsan`、`build-tsan`，自动配置 `-DREDIS_PROXY_USE_JEMALLOC=OFF`；也可通过 CMake 参数 `-DREDIS_PROXY_USE_JEMALLOC=OFF -DREDIS_PROXY_SANITIZER=asan|ubsan|asan_ubsan|tsan` 配置）：
+
+```bash
+make test-asan
+make test-ubsan
+make test-tsan
+make test-sanitizers
+```
 
 单独运行 Redis 单元测试时执行 `make test-redis`，也可将已启动的代理地址传给测试脚本。用例源自 Redis 6.2 单元测试子集并适配 Redis 6.2/7+/8+ 后端，范围见[测试清单](tests/redis/unit/manifest.json)。
 

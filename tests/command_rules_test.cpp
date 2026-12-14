@@ -1,4 +1,5 @@
 #include "redis_proxy/command_rules.h"
+
 #include "test_common.h"
 
 int main() {

@@ -1,2 +1,3 @@
 build-jemalloc/
 build/
+build-*/

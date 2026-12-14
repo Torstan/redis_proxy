@@ -1,16 +1,18 @@
 #include "worker.h"
 
+#include <poll.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <ctime>
-#include <poll.h>
 #include <stdexcept>
 #include <utility>
 
 #ifdef __APPLE__
 #include <sys/event.h>
-#include <system_error>
 #include <unistd.h>
+
+#include <system_error>
 #else
 #include "co_routine.h"
 #include "conn_util/fd_notifier.h"
@@ -20,8 +22,31 @@ namespace benchmark {
 
 using namespace std::chrono_literals;
 
+namespace {
+
+std::mt19937_64 makeWorkerRng(bool has_placeholders, std::size_t index) {
+  if (!has_placeholders) {
+    return std::mt19937_64(static_cast<std::uint64_t>(index));
+  }
+  std::random_device entropy;
+  std::seed_seq seed{entropy(), entropy(), static_cast<unsigned>(index)};
+  return std::mt19937_64(seed);
+}
+
+#ifdef __APPLE__
+bool hasPollFlag(short flags, int mask) {
+  return (static_cast<unsigned>(flags) & static_cast<unsigned>(mask)) != 0;
+}
+
+void addPollFlag(short& flags, int mask) {
+  flags = static_cast<short>(static_cast<unsigned>(flags) | static_cast<unsigned>(mask));
+}
+#endif
+
+}  // namespace
+
 class Worker::WorkerPoll {
-public:
+ public:
 #ifdef __APPLE__
   explicit WorkerPoll(std::size_t count)
       : fds_(count, pollfd{-1, 0, 0}), ready_(count), queue_(::kqueue()) {
@@ -44,7 +69,8 @@ public:
 #ifdef __APPLE__
     struct kevent event{};
     EV_SET(&event, 0, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_TRIGGER, 0, nullptr);
-    while (::kevent(queue_, &event, 1, nullptr, 0, nullptr) < 0 && errno == EINTR) {}
+    while (::kevent(queue_, &event, 1, nullptr, 0, nullptr) < 0 && errno == EINTR) {
+    }
 #else
     control_.notify();
 #endif
@@ -54,18 +80,17 @@ public:
     auto& slot = fds_[index];
     if (fd == slot.fd && events == slot.events) return;
 #ifdef __APPLE__
-    void* udata = reinterpret_cast<void*>(index);
+    void* udata = &slot;
     if (fd != slot.fd && slot.fd >= 0 && !changes_.empty()) {
-      changes_.erase(
-          std::remove_if(changes_.begin(), changes_.end(),
-                         [udata](const struct kevent& k) { return k.udata == udata; }),
-          changes_.end());
+      changes_.erase(std::remove_if(changes_.begin(), changes_.end(),
+                                    [udata](const struct kevent& k) { return k.udata == udata; }),
+                     changes_.end());
     }
     if (fd >= 0) {
       const bool fresh = fd != slot.fd;
       if (fresh) change(fd, EVFILT_READ, EV_ADD, udata);
-      const bool was_writable = !fresh && (slot.events & POLLOUT);
-      const bool want_writable = events & POLLOUT;
+      const bool was_writable = !fresh && hasPollFlag(slot.events, POLLOUT);
+      const bool want_writable = hasPollFlag(events, POLLOUT);
       if (want_writable != was_writable) {
         change(fd, EVFILT_WRITE, want_writable ? EV_ADD | EV_ENABLE : EV_DISABLE, udata);
       }
@@ -83,30 +108,34 @@ public:
 #ifdef __APPLE__
     // This thread runs only the socket worker. Changes are idempotent on EINTR.
     const auto ns = std::chrono::ceil<std::chrono::nanoseconds>(delay).count();
-    const timespec timeout{static_cast<time_t>(ns / 1000000000), static_cast<long>(ns % 1000000000)};
+    const timespec timeout{static_cast<time_t>(ns / 1000000000),
+                           static_cast<long>(ns % 1000000000)};
     int n;
     do {
-      n = ::kevent(queue_, changes_.data(), static_cast<int>(changes_.size()),
-                   ready_.data(), static_cast<int>(ready_.size()), &timeout);
+      n = ::kevent(queue_, changes_.data(), static_cast<int>(changes_.size()), ready_.data(),
+                   static_cast<int>(ready_.size()), &timeout);
     } while (n < 0 && errno == EINTR);
     if (n >= 0) changes_.clear();
     for (int i = 0; i < n; ++i) {
       const auto& event = ready_[i];
-      if (event.flags & EV_ERROR)
+      if ((static_cast<unsigned>(event.flags) & static_cast<unsigned>(EV_ERROR)) != 0)
         throw std::system_error(static_cast<int>(event.data), std::generic_category(), "kevent");
       if (event.filter == EVFILT_USER) continue;
-      const auto idx = reinterpret_cast<std::size_t>(event.udata);
+      const auto idx = static_cast<std::size_t>(static_cast<pollfd*>(event.udata) - fds_.data());
       auto& slot = fds_[idx];
       const bool first = slot.revents == 0;
-      if (event.filter == EVFILT_READ) slot.revents |= POLLIN;
-      if (event.flags & EV_EOF) slot.revents |= POLLHUP;
-      else if (event.filter == EVFILT_WRITE) slot.revents |= POLLOUT;
+      if (event.filter == EVFILT_READ) addPollFlag(slot.revents, POLLIN);
+      if ((static_cast<unsigned>(event.flags) & static_cast<unsigned>(EV_EOF)) != 0)
+        addPollFlag(slot.revents, POLLHUP);
+      else if (event.filter == EVFILT_WRITE)
+        addPollFlag(slot.revents, POLLOUT);
       if (first && slot.revents != 0) ready_indices_.push_back(idx);
     }
     return n;
 #else
-    const int n = co::co_poll(fds_.data(), static_cast<nfds_t>(fds_.size()),
-                              static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(delay).count()));
+    const int n =
+        co::co_poll(fds_.data(), static_cast<nfds_t>(fds_.size()),
+                    static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(delay).count()));
     if (n > 0) {
       if (fds_.back().revents) {
         control_.drain();
@@ -120,7 +149,7 @@ public:
 #endif
   }
 
-private:
+ private:
   std::vector<pollfd> fds_;
   std::vector<std::size_t> ready_indices_;
 #ifdef __APPLE__
@@ -146,21 +175,20 @@ Time RunState::cutoff() {
   return expected;
 }
 
-Worker::Worker(const Options& options, const Workload& workload, std::size_t index,
-               RunState& run, Reports& reports)
-    : run_(run), stats_(reports),
+Worker::Worker(const Options& options, const Workload& workload, std::size_t index, RunState& run,
+               Reports& reports)
+    : run_(run),
+      stats_(reports),
+      rng_(makeWorkerRng(workload.hasPlaceholders(), index)),
       pipeline_len_(options.pipeline_len),
       timeout_(options.timeout_ms)
 #ifdef __APPLE__
-      , multi_threaded_(options.threads > 1)
+      ,
+      multi_threaded_(options.threads > 1)
 #endif
 {
-  if (workload.hasPlaceholders()) {
-    std::random_device entropy;
-    std::seed_seq seed{entropy(), entropy(), static_cast<unsigned>(index)};
-    rng_.seed(seed);
-  }
-  const auto clients = options.clients / options.threads + (index < options.clients % options.threads);
+  const auto clients =
+      options.clients / options.threads + (index < options.clients % options.threads);
   connections_.reserve(clients);
   for (std::size_t i = 0; i < clients; ++i) {
     connections_.push_back(std::make_unique<Connection>(options, workload));
@@ -204,7 +232,9 @@ void Worker::launch() {
 }
 
 Worker::~Worker() { join(); }
-void Worker::join() { if (thread_.joinable()) thread_.join(); }
+void Worker::join() {
+  if (thread_.joinable()) thread_.join();
+}
 
 void Worker::markIdle(std::size_t index) {
   if (in_idle_[index]) return;
@@ -223,8 +253,8 @@ std::size_t Worker::popIdle() {
 }
 
 void Worker::claim(Time through, Count capacity, Time now) {
-  if (!capacity) return;
-  const Grant grant = run_.bucket->acquire(through, capacity);
+  if (!capacity || !run_.bucket.has_value()) return;
+  const Grant grant = run_.bucket.value().acquire(through, capacity);
   if (grant.dropped) stats_.drop(now, grant.dropped);
   if (!grant.available) return;
   Count started = 0;
@@ -279,8 +309,8 @@ void Worker::run() {
     if (started) stats_.advance(now);
 
     const bool allow_connect = stage != Stage::Drain && !admission_closed;
-    const bool do_scan = need_full_scan_ || stage != Stage::Measure ||
-                         admission_closed || now >= earliest_check_;
+    const bool do_scan =
+        need_full_scan_ || stage != Stage::Measure || admission_closed || now >= earliest_check_;
     if (do_scan) {
       idle_head_ = idle_tail_ = idle_count_ = 0;
       std::fill(in_idle_.begin(), in_idle_.end(), 0);
@@ -323,17 +353,17 @@ void Worker::run() {
     Time wake_at = std::min(started ? stats_.nextBoundary() : now + 1s, earliest_check_);
     if (started && !admission_closed) {
       wake_at = std::min(wake_at, run_.deadline);
-      if (idle_count_ > 0) wake_at = std::min(wake_at, run_.bucket->nextArrival());
+      if (idle_count_ > 0 && run_.bucket.has_value()) {
+        wake_at = std::min(wake_at, run_.bucket.value().nextArrival());
+      }
     }
 
     Time wait_now = (idle_count_ > 0 || do_scan) ? Clock::now() : now;
 #ifdef __APPLE__
-    if (multi_threaded_ && connections_.size() >= 4 &&
-        stage == Stage::Measure && !admission_closed &&
-        idle_count_ == 0 && last_ready_count_ > 0 &&
+    if (multi_threaded_ && connections_.size() >= 4 && stage == Stage::Measure &&
+        !admission_closed && idle_count_ == 0 && last_ready_count_ > 0 &&
         run_.cutoff() == run_.deadline) {
-      const std::size_t target_batch =
-          std::min<std::size_t>(connections_.size() * 3 / 4, 32);
+      const std::size_t target_batch = std::min<std::size_t>(connections_.size() * 3 / 4, 32);
       if (active_streak_ < 2) {
         ++active_streak_;
       } else {
@@ -352,8 +382,8 @@ void Worker::run() {
         if (coalesce_us_ > 0 && wake_at > wait_now) {
           const auto budget_ns =
               std::chrono::duration_cast<std::chrono::nanoseconds>(wake_at - wait_now).count();
-          const auto sleep_ns = std::min<std::int64_t>(
-              static_cast<std::int64_t>(coalesce_us_) * 1000, budget_ns);
+          const auto sleep_ns =
+              std::min<std::int64_t>(static_cast<std::int64_t>(coalesce_us_) * 1000, budget_ns);
           if (sleep_ns > 0) {
             struct timespec ts{0, static_cast<long>(sleep_ns)};
             ::nanosleep(&ts, nullptr);

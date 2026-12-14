@@ -1,8 +1,5 @@
 #pragma once
 
-#include "connection.h"
-#include "metrics.h"
-
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -10,26 +7,28 @@
 #include <thread>
 #include <vector>
 
+#include "connection.h"
+#include "metrics.h"
+
 namespace benchmark {
 
-enum class Stage { Prepare, Measure, Drain, Finish, Abort };
+enum class Stage : std::uint8_t { Prepare, Measure, Drain, Finish, Abort };
 struct RunState {
   explicit RunState(const std::atomic<bool>& interrupt) : interrupt_(interrupt) {}
   Time cutoff();
-  std::atomic<Stage> stage{Stage::Prepare};
   // Stage transitions publish the bucket and the corresponding time bounds.
-  Time start, deadline, finish;
   std::optional<TokenBucket> bucket;
+  Time start, deadline, finish;
+  std::atomic<Stage> stage{Stage::Prepare};
 
-private:
+ private:
   const std::atomic<bool>& interrupt_;
   std::atomic<Time> interrupted_at_{Time::max()};
 };
 
 class Worker {
-public:
-  Worker(const Options&, const Workload&, std::size_t index,
-         RunState&, Reports&);
+ public:
+  Worker(const Options&, const Workload&, std::size_t index, RunState&, Reports&);
   ~Worker();
   void launch();
   void wake();
@@ -39,7 +38,7 @@ public:
   bool failed() const { return failed_.load(); }
   const std::string& error() const { return error_; }
 
-private:
+ private:
   class WorkerPoll;
   void run();
   void markIdle(std::size_t index);

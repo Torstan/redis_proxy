@@ -1,8 +1,10 @@
 #include "conn_util/fd_notifier.h"
-#include "conn_util/status.h"
 
 #include <poll.h>
+
 #include <stdexcept>
+
+#include "conn_util/status.h"
 
 namespace {
 
@@ -31,7 +33,7 @@ void test_fd_notifier_notify_drain() {
   pfd.fd = notifier.readFd();
   pfd.events = POLLIN;
   int result = poll(&pfd, 1, 100);
-  if (result <= 0 || !(pfd.revents & POLLIN)) {
+  if (result <= 0 || (static_cast<unsigned>(pfd.revents) & static_cast<unsigned>(POLLIN)) == 0) {
     throw std::runtime_error("readFd should be readable after notify");
   }
 
@@ -41,7 +43,7 @@ void test_fd_notifier_notify_drain() {
   }
 
   result = poll(&pfd, 1, 100);
-  if (result > 0 && (pfd.revents & POLLIN)) {
+  if (result > 0 && (static_cast<unsigned>(pfd.revents) & static_cast<unsigned>(POLLIN)) != 0) {
     throw std::runtime_error("readFd should not be readable after drain");
   }
 }

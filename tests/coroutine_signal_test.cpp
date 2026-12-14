@@ -1,9 +1,9 @@
 #include "redis_proxy/coroutine_signal.h"
-#include "test_common.h"
-
-#include "co_routine.h"
 
 #include <iostream>
+
+#include "co_routine.h"
+#include "test_common.h"
 
 int main() {
   redis_proxy::CoroutineSignal signal;
@@ -31,9 +31,7 @@ int main() {
   });
   co::co_resume(notifier);
 
-  co::co_eventloop(
-      [](void* arg) -> int { return *static_cast<bool*>(arg) ? -1 : 0; },
-      &done);
+  co::co_eventloop([](void* arg) -> int { return *static_cast<bool*>(arg) ? -1 : 0; }, &done);
 
   RP_REQUIRE(stage == 3);
   co::co_free(waiter);

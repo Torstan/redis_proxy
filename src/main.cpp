@@ -1,7 +1,7 @@
+#include <iostream>
+
 #include "redis_proxy/config.h"
 #include "redis_proxy/proxy_server.h"
-
-#include <iostream>
 
 int main(int argc, char** argv) {
   redis_proxy::Config config;

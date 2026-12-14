@@ -10,7 +10,7 @@ namespace redis_proxy {
 using Endpoint = conn_util::Endpoint;
 
 class CoSocket {
-public:
+ public:
   explicit CoSocket(int fd = -1);
   ~CoSocket();
 
@@ -28,15 +28,14 @@ public:
   void shutdownRead();
 
   Status connectTo(const Endpoint& endpoint, int timeout_ms);
-  Status readSome(IoBuffer* out, int timeout_ms, bool wait_first = false,
-                  bool* filled = nullptr);
+  Status readSome(IoBuffer* out, int timeout_ms, bool wait_first = false, bool* filled = nullptr);
   Status writeAll(const BufferChain& chain, int timeout_ms);
   Status writeRemaining(const BufferChain& chain, std::size_t written, int timeout_ms);
   // Requires a nonblocking fd. A single writev never yields to another coroutine.
   // A full send buffer reports zero bytes written.
   Status tryWrite(const BufferChain* const* chains, std::size_t count, std::size_t* written);
 
-private:
+ private:
   int fd_ = -1;
   co::FdWatcher watcher_;
 };

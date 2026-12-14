@@ -16,7 +16,7 @@ namespace redis_proxy {
 using FdNotifier = conn_util::FdNotifier;
 
 class Worker {
-public:
+ public:
   Worker(int id, const Config& config, CommandRules* rules);
   ~Worker();
 
@@ -26,7 +26,7 @@ public:
   bool valid() const;
   int id() const;
 
-private:
+ private:
   int id_;
   Config config_;
   CommandRules* rules_;

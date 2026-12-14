@@ -8,15 +8,13 @@
 namespace redis_proxy {
 namespace {
 
-enum class FastStatus { kOk, kNeedMore, kError, kFallback };
+enum class FastStatus : std::uint8_t { kOk, kNeedMore, kError, kFallback };
 
 const char* FindLf(const char* begin, const char* end) noexcept {
-  return static_cast<const char*>(
-      std::memchr(begin, '\n', static_cast<std::size_t>(end - begin)));
+  return static_cast<const char*>(std::memchr(begin, '\n', static_cast<std::size_t>(end - begin)));
 }
 
-bool ParseUnsigned(const char* begin, const char* end,
-                   std::size_t* out) noexcept {
+bool ParseUnsigned(const char* begin, const char* end, std::size_t* out) noexcept {
   if (begin >= end) return false;
   std::size_t value = 0;
   constexpr std::size_t kLimit = std::numeric_limits<std::size_t>::max();
@@ -30,14 +28,12 @@ bool ParseUnsigned(const char* begin, const char* end,
   return true;
 }
 
-FastStatus FastPeekCommand(std::string_view input,
-                           const redis::RespLimits& limits,
-                           std::size_t max_frame_bytes,
-                           RespFrameView* out) noexcept {
+FastStatus FastPeekCommand(std::string_view input, const redis::RespLimits& limits,
+                           std::size_t max_frame_bytes, RespFrameView* out) noexcept {
   if (input.empty()) return FastStatus::kNeedMore;
   if (max_frame_bytes == 0) return FastStatus::kError;
   const bool capped = input.size() >= max_frame_bytes;
-  if (input.size() > max_frame_bytes) input = input.substr(0, max_frame_bytes);
+  if (input.size() > max_frame_bytes) input.remove_suffix(input.size() - max_frame_bytes);
   if (input[0] != '*' || limits.max_depth < 1) return FastStatus::kFallback;
 
   const char* data = input.data();
@@ -87,14 +83,12 @@ FastStatus FastPeekCommand(std::string_view input,
   return FastStatus::kOk;
 }
 
-FastStatus FastScanScalarReply(std::string_view input,
-                               const redis::RespLimits& limits,
-                               std::size_t max_frame_bytes,
-                               std::size_t* consumed) noexcept {
+FastStatus FastScanScalarReply(std::string_view input, const redis::RespLimits& limits,
+                               std::size_t max_frame_bytes, std::size_t* consumed) noexcept {
   if (input.empty()) return FastStatus::kNeedMore;
   if (max_frame_bytes == 0) return FastStatus::kError;
   const bool capped = input.size() >= max_frame_bytes;
-  if (input.size() > max_frame_bytes) input = input.substr(0, max_frame_bytes);
+  if (input.size() > max_frame_bytes) input.remove_suffix(input.size() - max_frame_bytes);
 
   const char prefix = input[0];
   if (prefix != '+' && prefix != '-' && prefix != ':' && prefix != '$') {
@@ -112,8 +106,7 @@ FastStatus FastScanScalarReply(std::string_view input,
     return FastStatus::kOk;
   }
 
-  const std::string_view num(data + 1,
-                             static_cast<std::size_t>((lf - 1) - (data + 1)));
+  const std::string_view num(data + 1, static_cast<std::size_t>((lf - 1) - (data + 1)));
   std::int64_t parsed = 0;
   if (!redis::detail::ParseSignedNumber(num, &parsed)) {
     return FastStatus::kError;
@@ -147,10 +140,8 @@ FastStatus FastScanScalarReply(std::string_view input,
 
 RespParser::RespParser() { setLimits(1024 * 1024, 1024, 8); }
 
-void RespParser::setLimits(std::size_t max_bulk_bytes,
-                           std::size_t max_array_elements,
-                           std::size_t max_depth,
-                           std::size_t max_frame_bytes) {
+void RespParser::setLimits(std::size_t max_bulk_bytes, std::size_t max_array_elements,
+                           std::size_t max_depth, std::size_t max_frame_bytes) {
   limits_.max_bulk_bytes = max_bulk_bytes;
   limits_.max_array_elements = max_array_elements;
   limits_.max_depth = max_depth;
@@ -174,8 +165,7 @@ redis::RespResult RespParser::unpack(std::string_view input) {
         }
         result.status = redis::RespStatus::kNeedMore;
       }
-      if (result.status == redis::RespStatus::kNeedMore &&
-          input.size() >= max_frame_bytes_) {
+      if (result.status == redis::RespStatus::kNeedMore && input.size() >= max_frame_bytes_) {
         result.status = redis::RespStatus::kError;
       }
       return result;
@@ -187,10 +177,14 @@ redis::RespResult RespParser::unpack(std::string_view input) {
 
 ParseStatus RespParser::convert(redis::RespStatus status) const {
   switch (status) {
-    case redis::RespStatus::kOk: return ParseStatus::kOk;
-    case redis::RespStatus::kNeedMore: return ParseStatus::kNeedMore;
-    case redis::RespStatus::kNoMemory: return ParseStatus::kNoMemory;
-    case redis::RespStatus::kError: return ParseStatus::kError;
+    case redis::RespStatus::kOk:
+      return ParseStatus::kOk;
+    case redis::RespStatus::kNeedMore:
+      return ParseStatus::kNeedMore;
+    case redis::RespStatus::kNoMemory:
+      return ParseStatus::kNoMemory;
+    case redis::RespStatus::kError:
+      return ParseStatus::kError;
   }
   return ParseStatus::kError;
 }
@@ -202,13 +196,11 @@ void RespParser::shrinkScratch() {
   }
 }
 
-ParseStatus RespParser::peekFrameView(IoBuffer& input, std::size_t offset,
-                                      RespFrameView* out) {
+ParseStatus RespParser::peekFrameView(IoBuffer& input, std::size_t offset, RespFrameView* out) {
   if (offset > input.readableBytes()) return ParseStatus::kError;
   if (offset == input.readableBytes()) return ParseStatus::kNeedMore;
   const std::string_view view = input.readableView().substr(offset);
-  const FastStatus fast =
-      FastPeekCommand(view, limits_, max_frame_bytes_, out);
+  const FastStatus fast = FastPeekCommand(view, limits_, max_frame_bytes_, out);
   if (fast == FastStatus::kOk) return ParseStatus::kOk;
   if (fast == FastStatus::kNeedMore) return ParseStatus::kNeedMore;
   if (fast == FastStatus::kError) return ParseStatus::kError;
@@ -237,8 +229,7 @@ ParseStatus RespParser::peekFrameView(IoBuffer& input, std::size_t offset,
   return ParseStatus::kOk;
 }
 
-ParseStatus RespParser::peekFrame(IoBuffer& input, std::size_t offset,
-                                  RespFrameInfo* out) {
+ParseStatus RespParser::peekFrame(IoBuffer& input, std::size_t offset, RespFrameInfo* out) {
   RespFrameView view;
   const ParseStatus st = peekFrameView(input, offset, &view);
   if (st != ParseStatus::kOk) return st;
@@ -248,13 +239,11 @@ ParseStatus RespParser::peekFrame(IoBuffer& input, std::size_t offset,
   return ParseStatus::kOk;
 }
 
-ParseStatus RespParser::nextReplyFrame(IoBuffer& input, BufferChain* out,
-                                       std::size_t* consumed) {
+ParseStatus RespParser::nextReplyFrame(IoBuffer& input, BufferChain* out, std::size_t* consumed) {
   if (input.readableBytes() == 0) return ParseStatus::kNeedMore;
   const std::string_view view = input.readableView();
   std::size_t fast_consumed = 0;
-  const FastStatus fast =
-      FastScanScalarReply(view, limits_, max_frame_bytes_, &fast_consumed);
+  const FastStatus fast = FastScanScalarReply(view, limits_, max_frame_bytes_, &fast_consumed);
   if (fast == FastStatus::kOk) {
     *consumed = fast_consumed;
     *out = input.slicePrefix(fast_consumed);

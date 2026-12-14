@@ -6,8 +6,10 @@
 namespace benchmark {
 
 TokenBucket::TokenBucket(Count rate, Time origin)
-    : rate_(rate), origin_(origin),
-      capacity_(static_cast<Count>((static_cast<__uint128_t>(rate) * burstWindow.count() + 999) / 1000)) {
+    : rate_(rate),
+      origin_(origin),
+      capacity_(
+          static_cast<Count>((static_cast<__uint128_t>(rate) * burstWindow.count() + 999) / 1000)) {
   static_assert(std::atomic<Count>::is_always_lock_free, "permit claims must be lock-free");
 }
 
@@ -105,7 +107,7 @@ bool Reports::take(Count index, std::size_t producers, Window& result) {
   std::lock_guard<std::mutex> lock(mutex_);
   auto it = rows_.find(index);
   if (it == rows_.end() || it->second.producers != producers) return false;
-  result = std::move(it->second.window);
+  result = it->second.window;
   rows_.erase(it);
   return true;
 }

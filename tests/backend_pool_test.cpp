@@ -1,9 +1,11 @@
 #include "redis_proxy/backend_pool.h"
-#include "runtime_test.h"
+
 #include <iostream>
 
+#include "runtime_test.h"
+
 class PoolSink : public redis_proxy::ReplySink {
-public:
+ public:
   void onBackendReply(redis_proxy::BufferChain) override {}
   void onBackendFailure(const redis_proxy::Status&) override {}
 };
@@ -20,8 +22,9 @@ int main() {
     const auto request = [&] { return MakeBufferChain(&pool, "*1\r\n$4\r\nPING\r\n"); };
     RP_REQUIRE(backends.submit(&a, nullptr, request(), 1) == nullptr);
     backends.start();
-    WaitUntil([&] { return backends.channelForTest(0)->isHealthy() &&
-                           backends.channelForTest(1)->isHealthy(); });
+    WaitUntil([&] {
+      return backends.channelForTest(0)->isHealthy() && backends.channelForTest(1)->isHealthy();
+    });
     CoSocket peer1(AcceptForTest(listener)), peer2(AcceptForTest(listener));
     auto* first = backends.submit(&a, nullptr, request(), 1);
     RP_REQUIRE(first != nullptr);

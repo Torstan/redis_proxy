@@ -1,7 +1,3 @@
-#include "metrics.h"
-#include "worker.h"
-#include "workload.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -10,6 +6,10 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+
+#include "metrics.h"
+#include "worker.h"
+#include "workload.h"
 
 namespace benchmark {
 
@@ -28,7 +28,7 @@ void checkWorkers(const Workers& workers) {
 }
 
 class Output {
-public:
+ public:
   Output(Reports& reports, std::size_t producers, Count rate)
       : reports_(reports), producers_(producers), rate_(rate) {}
 
@@ -47,34 +47,32 @@ public:
       success_ += settled - w.failures.total();
       dropped_ += w.dropped;
       auto inflight = started_ - success_ - failures_.total();
-      std::cout << std::fixed << std::setprecision(3)
-                << index_ - 1 + duration << ' ' << rate_ << ' '
-                << w.sent / duration << ' ' << settled / duration << ' '
+      std::cout << std::fixed << std::setprecision(3) << index_ - 1 + duration << ' ' << rate_
+                << ' ' << w.sent / duration << ' ' << settled / duration << ' '
                 << w.failures.total() / duration << ' ' << w.dropped / duration << ' ' << inflight;
       if (!settled) {
         std::cout << " - - - - -";
       } else {
-        std::cout << ' ' << w.latency.averageUs() / 1000
-                  << ' ' << w.latency.percentile(500) / 1000
-                  << ' ' << w.latency.percentile(990) / 1000
-                  << ' ' << w.latency.percentile(999) / 1000
-                  << ' ' << w.latency.maximumUs() / 1000;
+        std::cout << ' ' << w.latency.averageUs() / 1000 << ' ' << w.latency.percentile(500) / 1000
+                  << ' ' << w.latency.percentile(990) / 1000 << ' '
+                  << w.latency.percentile(999) / 1000 << ' ' << w.latency.maximumUs() / 1000;
       }
       std::cout << '\n' << std::flush;
     }
   }
 
   void summary(Count planned) const {
-    std::cout << "summary planned=" << planned << " sent=" << sent_
-              << " success=" << success_ << " failed=" << failures_.total()
-              << " dropped=" << dropped_ << " timeouts=" << failures_.timeout
-              << " disconnected=" << failures_.disconnected << " reply_errors=" << failures_.reply
-              << '\n' << std::flush;
-    if (planned != success_ + failures_.total() + dropped_ || started_ != success_ + failures_.total())
+    std::cout << "summary planned=" << planned << " sent=" << sent_ << " success=" << success_
+              << " failed=" << failures_.total() << " dropped=" << dropped_
+              << " timeouts=" << failures_.timeout << " disconnected=" << failures_.disconnected
+              << " reply_errors=" << failures_.reply << '\n'
+              << std::flush;
+    if (planned != success_ + failures_.total() + dropped_ ||
+        started_ != success_ + failures_.total())
       throw std::runtime_error("request accounting mismatch after drain");
   }
 
-private:
+ private:
   Reports& reports_;
   std::size_t producers_;
   Count rate_, index_ = 0, started_ = 0, sent_ = 0, success_ = 0, dropped_ = 0;
@@ -99,15 +97,17 @@ void measure(const Options& options, const Workload& workload) {
     while (!std::all_of(workers.begin(), workers.end(), [](auto& w) { return w->ready(); })) {
       checkWorkers(workers);
       if (interrupted) throw std::runtime_error("connection setup interrupted");
-      if (Clock::now() >= connect_limit) throw std::runtime_error("could not connect all clients to " + options.server.toString());
+      if (Clock::now() >= connect_limit)
+        throw std::runtime_error("could not connect all clients to " + options.server.toString());
       std::this_thread::sleep_for(1ms);
     }
 
     std::cout << "sec target_qps sent_qps total_qps fail_qps dropped_qps inflight "
-                 "avg_ms p50_ms p99_ms p999_ms max_ms" << std::endl;
+                 "avg_ms p50_ms p99_ms p999_ms max_ms\n"
+              << std::flush;
     run.start = Clock::now();
     scheduler.start(run.start);
-    run.bucket.emplace(options.qps, run.start);
+    TokenBucket& bucket = run.bucket.emplace(options.qps, run.start);
     run.deadline = run.start + std::chrono::seconds(options.seconds);
     Output output(reports, workers.size() + 1, options.qps);
     auto drained = [&] {
@@ -120,7 +120,7 @@ void measure(const Options& options, const Workload& workload) {
       const auto now = Clock::now();
       const auto cutoff = run.cutoff();
       stop = std::min(now, cutoff);
-      scheduler.drop(now, run.bucket->acquire(stop, 0).dropped);
+      scheduler.drop(now, bucket.acquire(stop, 0).dropped);
       output.print(run.start, now, false);
       checkWorkers(workers);
       if (now >= cutoff) break;
@@ -132,21 +132,21 @@ void measure(const Options& options, const Workload& workload) {
       checkWorkers(workers);
       const auto now = Clock::now();
       if (now - stop >= TokenBucket::burstWindow) {
-        scheduler.drop(now, run.bucket->discardThrough(stop));
+        scheduler.drop(now, bucket.discardThrough(stop));
       } else {
         scheduler.advance(now);
       }
       output.print(run.start, now, false);
       std::this_thread::sleep_for(1ms);
     }
-    scheduler.drop(Clock::now(), run.bucket->discardThrough(stop));
+    scheduler.drop(Clock::now(), bucket.discardThrough(stop));
     run.finish = Clock::now();
     enter(Stage::Finish);
     scheduler.close(run.finish);
     for (auto& worker : workers) worker->join();
     checkWorkers(workers);
     output.print(run.start, run.finish, true);
-    output.summary(run.bucket->planned());
+    output.summary(bucket.planned());
   } catch (...) {
     enter(Stage::Abort);
     throw;

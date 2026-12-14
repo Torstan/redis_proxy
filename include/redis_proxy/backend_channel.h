@@ -14,7 +14,7 @@
 namespace redis_proxy {
 
 class ReplySink {
-public:
+ public:
   virtual ~ReplySink() = default;
   virtual void onBackendReply(BufferChain reply) = 0;
   virtual void onBackendFailure(const Status& status) = 0;
@@ -23,9 +23,8 @@ public:
 // All operations and callbacks run on the owning worker thread. The channel
 // must outlive its tasks: stop(), then wait for isStopped() before destruction.
 class BackendChannel {
-public:
-  BackendChannel(Endpoint endpoint, BlockPool* pool,
-                 uint32_t* activity_counter = nullptr);
+ public:
+  BackendChannel(Endpoint endpoint, BlockPool* pool, uint32_t* activity_counter = nullptr);
 
   // Does not yield or call the owner. Rejected bytes are discarded.
   bool submit(ReplySink* owner, BufferChain bytes, uint32_t command_count);
@@ -36,7 +35,7 @@ public:
   std::size_t queuedCommandCount() const;
   bool isHealthy() const;
 
-private:
+ private:
   struct RequestBatch {
     ReplySink* owner;
     BufferChain bytes;
@@ -46,7 +45,7 @@ private:
     ReplySink* owner;
     uint32_t remaining_replies;
   };
-  enum class State { kStopped, kConnecting, kReady, kClosing };
+  enum class State : std::uint8_t { kStopped, kConnecting, kReady, kClosing };
 
   Endpoint endpoint_;
   CoSocket socket_;

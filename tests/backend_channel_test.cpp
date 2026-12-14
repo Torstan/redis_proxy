@@ -1,14 +1,15 @@
 #include "redis_proxy/backend_channel.h"
-#include "runtime_test.h"
 
-#include <iostream>
 #include <csignal>
+#include <iostream>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "runtime_test.h"
+
 class FakeSink : public redis_proxy::ReplySink {
-public:
+ public:
   void onBackendReply(redis_proxy::BufferChain reply) override {
     RP_REQUIRE(!co::co_is_enable_sys_hook());
     replies.push_back(reply.toStringForTest());
@@ -27,8 +28,8 @@ int main() {
     Config cfg;
     int listener = ListenForTest(&cfg.redis);
     const int receive_buffer = 64 * 1024;
-    RP_REQUIRE(setsockopt(listener, SOL_SOCKET, SO_RCVBUF,
-                          &receive_buffer, sizeof(receive_buffer)) == 0);
+    RP_REQUIRE(
+        setsockopt(listener, SOL_SOCKET, SO_RCVBUF, &receive_buffer, sizeof(receive_buffer)) == 0);
     BlockPool pool(32768);
     BackendChannel channel(cfg.redis, &pool);
     FakeSink a, b;

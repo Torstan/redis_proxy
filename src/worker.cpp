@@ -1,14 +1,15 @@
 #include "redis_proxy/worker.h"
 
-#include "co_routine.h"
-#include "thread_worker.h"
-#include "task.h"
+#include <poll.h>
 
 #include <algorithm>
 #include <ctime>
 #include <memory>
-#include <poll.h>
 #include <utility>
+
+#include "co_routine.h"
+#include "task.h"
+#include "thread_worker.h"
 
 namespace redis_proxy {
 
@@ -17,18 +18,20 @@ Worker::Worker(int id, const Config& config, CommandRules* rules)
       config_(config),
       rules_(rules),
       pool_(std::make_unique<BlockPool>(32 * 1024)),
-      backend_pool_(std::make_unique<BackendPool>(
-          config, pool_.get(),
+      backend_pool_(std::make_unique<BackendPool>(config, pool_.get(),
 #if defined(__APPLE__)
-          &tick_io_events_
+                                                  &tick_io_events_
 #else
-          nullptr
+                                                  nullptr
 #endif
-          )) {}
+                                                  )) {
+}
 
 Worker::~Worker() = default;
 
-void Worker::start() { thread_ = std::thread([this]() { run(); }); }
+void Worker::start() {
+  thread_ = std::thread([this]() { run(); });
+}
 
 void Worker::join() {
   if (thread_.joinable()) {
@@ -62,14 +65,14 @@ void Worker::reapFds() {
   while (!fds.empty()) {
     int fd = fds.front();
     fds.pop_front();
-    auto session = std::make_unique<ClientSession>(
-        fd, config_, rules_, backend_pool_.get(), pool_.get(),
+    auto session =
+        std::make_unique<ClientSession>(fd, config_, rules_, backend_pool_.get(), pool_.get(),
 #if defined(__APPLE__)
-        &tick_io_events_
+                                        &tick_io_events_
 #else
-        nullptr
+                                        nullptr
 #endif
-    );
+        );
     auto* ptr = session.get();
     sessions_.emplace(ptr, std::move(session));
     ptr->start([this](ClientSession* finished) {
@@ -99,8 +102,7 @@ void Worker::maybeCoalesce() {
     coalesce_us_ = 0;
     return;
   }
-  const uint32_t target_batch =
-      std::min<uint32_t>(static_cast<uint32_t>(sessions_.size()), 24);
+  const uint32_t target_batch = std::min<uint32_t>(static_cast<uint32_t>(sessions_.size()), 24);
   if (active_streak_ < 2) {
     ++active_streak_;
     return;

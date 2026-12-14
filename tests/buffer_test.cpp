@@ -1,8 +1,9 @@
 #include "redis_proxy/buffer.h"
-#include "test_common.h"
 
 #include <cstring>
 #include <iostream>
+
+#include "test_common.h"
 
 int main() {
   redis_proxy::BlockPool pool(16);
@@ -37,12 +38,12 @@ int main() {
   RP_REQUIRE(input.readableBytes() == 2);
   RequireEqual(input.readableView(), "ef");
 
-  redis_proxy::BufferChain left =
-      redis_proxy::MakeBufferChain(&pool, "+PONG\r\n");
+  redis_proxy::BufferChain left = redis_proxy::MakeBufferChain(&pool, "+PONG\r\n");
   redis_proxy::BufferChain right = redis_proxy::MakeBufferChain(&pool, ":1\r\n");
   left.appendChain(std::move(right));
   RequireEqual(left.toStringForTest(), "+PONG\r\n:1\r\n");
-  RP_REQUIRE(right.empty());
+  // Intentionally verify moved-from BufferChain leaves itself empty.
+  RP_REQUIRE(right.empty());  // NOLINT(bugprone-use-after-move)
 
   {
     redis_proxy::BlockPool recycled(16);
@@ -60,7 +61,7 @@ int main() {
     auto large = redis_proxy::MakeBufferChain(&recycled, std::string(100, 'y'));
     RequireEqual(large.toStringForTest(), std::string(100, 'y'));
     auto moved = std::move(large);
-    RP_REQUIRE(large.empty());
+    RP_REQUIRE(large.empty());  // NOLINT(bugprone-use-after-move)
     RP_REQUIRE(moved.size() == 100);
     RP_REQUIRE(redis_proxy::MakeBufferChain(&recycled, "").empty());
   }
@@ -90,6 +91,7 @@ int main() {
   {
     redis_proxy::BlockPool bounded(16);
     std::vector<redis_proxy::BufferBlock*> blocks;
+    blocks.reserve(300);
     for (int i = 0; i < 300; ++i) blocks.push_back(bounded.acquire());
     for (auto* b : blocks) b->release();
     RP_REQUIRE(bounded.freeCountForTest() <= 256);
@@ -125,7 +127,7 @@ int main() {
     redis_proxy::BufferChain c2 = redis_proxy::MakeBufferChain(&chain_pool, "ok");
     RP_REQUIRE(c2.sliceCount() == 1);
     c2 = std::move(c1);
-    RP_REQUIRE(c1.empty() && c1.sliceCount() == 0);
+    RP_REQUIRE(c1.empty() && c1.sliceCount() == 0);  // NOLINT(bugprone-use-after-move)
     RP_REQUIRE(c2.sliceCount() == 3);
     RequireEqual(c2.toStringForTest(), "12345678abcdefghXYZ");
     redis_proxy::BufferChain c3 = redis_proxy::MakeBufferChain(&chain_pool, "a");

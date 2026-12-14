@@ -1,23 +1,17 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <utility>
 
 namespace redis_proxy {
 
-enum class StatusCode {
-  kOk,
-  kInvalidArgument,
-  kIoError,
-  kProtocolError,
-  kClosed
-};
+enum class StatusCode : std::uint8_t { kOk, kInvalidArgument, kIoError, kProtocolError, kClosed };
 
 class Status {
-public:
+ public:
   Status() = default;
-  Status(StatusCode code, std::string message)
-      : code_(code), message_(std::move(message)) {}
+  Status(StatusCode code, std::string message) : code_(code), message_(std::move(message)) {}
 
   static Status Ok() { return Status(); }
   static Status InvalidArgument(std::string message) {
@@ -37,7 +31,7 @@ public:
   StatusCode code() const { return code_; }
   const std::string& message() const { return message_; }
 
-private:
+ private:
   StatusCode code_ = StatusCode::kOk;
   std::string message_;
 };

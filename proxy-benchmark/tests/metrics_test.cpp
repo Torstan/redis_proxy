@@ -1,9 +1,10 @@
 #include "metrics.h"
-#include "test_common.h"
 
 #include <limits>
 #include <thread>
 #include <vector>
+
+#include "test_common.h"
 
 using namespace std::chrono_literals;
 using namespace benchmark;
@@ -30,6 +31,7 @@ int main() {
   TokenBucket shared(1000, start);
   std::vector<Grant> claims(8);
   std::vector<std::thread> claimants;
+  claimants.reserve(claims.size());
   std::atomic<bool> go{false};
   for (auto& claim : claims) {
     claimants.emplace_back([&shared, &start, &go, &claim] {
@@ -58,7 +60,8 @@ int main() {
     TokenBucket hi(rate, start);
     const auto delta = 2s + 345678901ns;
     const Count expected = static_cast<Count>(
-        static_cast<__uint128_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(delta).count()) *
+        static_cast<__uint128_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(delta).count()) *
         rate / 1000000000ULL);
     RP_REQUIRE(hi.discardThrough(start + delta) == expected);
   }

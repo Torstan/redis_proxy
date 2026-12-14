@@ -43,12 +43,15 @@ macOS 压测线程用一个 kqueue 持续监听本线程的客户端套接字，
 
 ## 验证
 
-每次提交代码前，必须在仓库根目录运行 `make test`，确认所有测试通过后再提交。常用入口：`make clean` 清理编译目录，`make` 默认编译 Release 版本，`make test` 会检出缺失子模块、构建项目并通过 CTest 运行全部测试：C++ 单元与集成用例、`proxy-benchmark` 单元与 CLI 用例、已注册的 libco 用例以及 Redis 单元测试（`redis_unit_tests`，也可单独运行 `make test-redis`）。需要关闭可选 jemalloc 时，按 [构建说明](README.md#构建) 配置。[构建说明](README.md#构建) · [测试与压测](README.md#测试与压测) · [Redis 单元测试清单](tests/redis/unit/manifest.json)
+每次提交代码前，必须在仓库根目录运行 `make test`，确认所有测试与 Lint 门禁通过后再提交。常用入口：`make clean` 清理编译目录，`make` 默认编译 Release 版本，`make test` 会检出缺失子模块、在严格编译器告警（`-Werror`，隔离 `thirdparty/`）下构建项目并通过 CTest 运行全部测试（C++ 单元与集成用例、`proxy-benchmark` 单元与 CLI 用例、Lint 自测用例 `lint_self_test`、已注册的 libco 用例以及 Redis 单元测试 `redis_unit_tests`，也可单独运行 `make test-redis`），随后执行 `make lint`（`.clang-format` 格式校验与 `.clang-tidy` 静态分析）。日常格式化与单独检查可运行 `make format`、`make lint`；涉及内存安全、并发或未定义行为变更时可运行 `make test-asan`、`make test-ubsan`、`make test-tsan` 或 `make test-sanitizers`（自动关闭 jemalloc）。需要关闭可选 jemalloc 时，按 [构建说明](README.md#构建) 配置。[构建说明](README.md#构建) · [测试与压测](README.md#测试与压测) · [Redis 单元测试清单](tests/redis/unit/manifest.json)
 
 ```bash
 make clean
 make
+make format
+make lint
 make test
+make test-sanitizers
 make test-redis
 ```
 

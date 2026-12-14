@@ -21,13 +21,13 @@ struct CommandRule {
 };
 
 class CommandRules {
-public:
+ public:
   static CommandRules Default();
 
   Status validate(std::string_view command, std::size_t argc) const;
   void setRuleForTest(std::string_view command, const CommandRule& rule);
 
-private:
+ private:
   static constexpr std::size_t kFastKeyMax = 24;
   static constexpr std::size_t kFastTableSize = 512;
 
@@ -43,8 +43,8 @@ private:
 
   static std::string normalize(std::string_view command);
   void insertFast(const std::string& upper, const CommandRule& rule);
-  void allow(std::string_view command, std::size_t min_argc,
-             std::size_t max_argc, bool read, bool write);
+  void allow(std::string_view command, std::size_t min_argc, std::size_t max_argc, bool read,
+             bool write);
   void deny(std::string_view command);
 };
 

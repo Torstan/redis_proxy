@@ -10,12 +10,12 @@
 namespace redis_proxy {
 
 class ProxyServer {
-public:
+ public:
   explicit ProxyServer(Config config);
 
   int run();
 
-private:
+ private:
   Config config_;
   CommandRules rules_;
   int listen_fd_ = -1;

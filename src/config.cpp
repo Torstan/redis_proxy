@@ -1,9 +1,11 @@
 #include "redis_proxy/config.h"
 
+#include <netinet/in.h>
+
 #include <charconv>
 #include <fstream>
-#include <netinet/in.h>
 #include <string>
+#include <utility>
 
 namespace redis_proxy {
 namespace {
@@ -40,8 +42,7 @@ bool ParseInt(const std::string& value, int* out) {
   const char* begin = value.data();
   const char* end = begin + value.size();
   const auto res = std::from_chars(begin, end, parsed);
-  if (res.ec != std::errc{} || res.ptr != end || parsed < 0 ||
-      parsed > 1000000) {
+  if (res.ec != std::errc{} || res.ptr != end || parsed < 0 || parsed > 1000000) {
     return false;
   }
   *out = parsed;
@@ -126,8 +127,7 @@ bool LoadConfigFromArgs(int argc, char** argv, Config* out) {
     } else if (arg == "--workers") {
       if (!need_value(&value) || !ParseInt(value, &cfg.workers)) return false;
     } else if (arg == "--backend-conns") {
-      if (!need_value(&value) ||
-          !ParseInt(value, &cfg.backend_conns_per_worker)) {
+      if (!need_value(&value) || !ParseInt(value, &cfg.backend_conns_per_worker)) {
         return false;
       }
     } else {
@@ -138,7 +138,7 @@ bool LoadConfigFromArgs(int argc, char** argv, Config* out) {
   if (!ValidateConfig(cfg, &error)) {
     return false;
   }
-  *out = cfg;
+  *out = std::move(cfg);
   return true;
 }
 
@@ -148,9 +148,8 @@ bool ValidateConfig(const Config& config, std::string* error) {
     if (error) *error = "invalid listen endpoint";
     return false;
   }
-  if (config.redis.port() == 0 || config.redis.host() == "*" ||
-      config.redis.host() == "0" || config.redis.host() == "0.0.0.0" ||
-      !config.redis.toSockAddr(&addr)) {
+  if (config.redis.port() == 0 || config.redis.host() == "*" || config.redis.host() == "0" ||
+      config.redis.host() == "0.0.0.0" || !config.redis.toSockAddr(&addr)) {
     if (error) *error = "invalid redis endpoint";
     return false;
   }
@@ -158,14 +157,12 @@ bool ValidateConfig(const Config& config, std::string* error) {
     if (error) *error = "workers must be positive";
     return false;
   }
-  if (config.backend_conns_per_worker <= 0 ||
-      config.backend_conns_per_worker > 4) {
+  if (config.backend_conns_per_worker <= 0 || config.backend_conns_per_worker > 4) {
     if (error) *error = "backend_conns_per_worker must be 1..4";
     return false;
   }
   if (config.max_request_bytes == 0 || config.max_bulk_bytes == 0 ||
-      config.max_array_elements == 0 ||
-      config.max_pipeline_commands_per_read == 0 ||
+      config.max_array_elements == 0 || config.max_pipeline_commands_per_read == 0 ||
       config.max_client_output_bytes == 0) {
     if (error) *error = "limits must be positive";
     return false;

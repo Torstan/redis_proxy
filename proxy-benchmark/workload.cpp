@@ -1,7 +1,5 @@
 #include "workload.h"
 
-#include "redis/resp.h"
-
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -10,6 +8,8 @@
 #include <random>
 #include <stdexcept>
 #include <utility>
+
+#include "redis/resp.h"
 
 namespace benchmark {
 namespace {
@@ -22,15 +22,16 @@ bool fail(std::string& error, std::string message) {
 template <typename T>
 bool number(std::string_view text, T& output, bool allow_zero = false) {
   T value{};
-  const char* end = text.data() + text.size();
-  auto result = std::from_chars(text.data(), end, value);
-  if (result.ec != std::errc{} || result.ptr != end || value < 0 ||
-      (value == 0 && !allow_zero)) return false;
+  const char* begin = text.data();
+  const char* end = begin + text.size();
+  auto result = std::from_chars(begin, end, value);
+  if (result.ec != std::errc{} || result.ptr != end || value < 0 || (value == 0 && !allow_zero))
+    return false;
   output = value;
   return true;
 }
 
-constexpr std::size_t kValueOffsets = 1U << 20;
+constexpr std::size_t kValueOffsets = std::size_t{1} << 20U;
 constexpr char kPrintableAlphabet[65] =
     "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-";
 
@@ -38,8 +39,8 @@ void fillPrintableRandom(std::string& bytes, std::mt19937_64& rng) {
   for (std::size_t i = 0; i < bytes.size();) {
     auto bits = rng();
     for (int j = 0; j < 10 && i < bytes.size(); ++j, ++i) {
-      bytes[i] = kPrintableAlphabet[bits & 63];
-      bits >>= 6;
+      bytes[i] = kPrintableAlphabet[bits & 63U];
+      bits >>= 6U;
     }
   }
 }
@@ -47,15 +48,15 @@ void fillPrintableRandom(std::string& bytes, std::mt19937_64& rng) {
 std::uint64_t splitMix64(std::uint64_t& state) {
   state += 0x9e3779b97f4a7c15ULL;
   std::uint64_t z = state;
-  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-  return z ^ (z >> 31);
+  z = (z ^ (z >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27U)) * 0x94d049bb133111ebULL;
+  return z ^ (z >> 31U);
 }
 
 void writeBinaryId(char* key, std::size_t width, std::size_t id) {
   while (width) {
-    key[--width] = static_cast<char>(id & 0xff);
-    id >>= 8;
+    key[--width] = static_cast<char>(id & 0xffU);
+    id >>= 8U;
   }
 }
 
@@ -83,19 +84,20 @@ void encodeIdInto(char* bytes, std::size_t width, std::size_t decimal_count, std
   // representation with the vacant binary slot for that decimal number.
   std::size_t decimal_id;
   const auto parsed = std::from_chars(bytes, end, decimal_id);
-  if (parsed.ec == std::errc{} && parsed.ptr == end)
-    writeBinaryId(bytes, width, decimal_id);
+  if (parsed.ec == std::errc{} && parsed.ptr == end) writeBinaryId(bytes, width, decimal_id);
 }
 
 bool tokenizeCommand(std::string_view input, std::vector<std::string>& tokens, std::string& error) {
   tokens.clear();
   std::size_t i = 0;
   while (i < input.size()) {
-    while (i < input.size() && (input[i] == ' ' || input[i] == '\t' || input[i] == '\r' || input[i] == '\n'))
+    while (i < input.size() &&
+           (input[i] == ' ' || input[i] == '\t' || input[i] == '\r' || input[i] == '\n'))
       ++i;
     if (i >= input.size()) break;
     std::string token;
-    while (i < input.size() && input[i] != ' ' && input[i] != '\t' && input[i] != '\r' && input[i] != '\n') {
+    while (i < input.size() && input[i] != ' ' && input[i] != '\t' && input[i] != '\r' &&
+           input[i] != '\n') {
       if (input[i] == '\'' || input[i] == '"') {
         const char quote = input[i++];
         while (i < input.size() && input[i] != quote) {
@@ -114,8 +116,8 @@ bool tokenizeCommand(std::string_view input, std::vector<std::string>& tokens, s
   return true;
 }
 
-bool parsePlaceholderSpec(std::string_view spec, const Options& o,
-                          CustomPlaceholder& out, std::string& error) {
+bool parsePlaceholderSpec(std::string_view spec, const Options& o, CustomPlaceholder& out,
+                          std::string& error) {
   auto parseRandIntArgs = [&](std::string_view rest) -> bool {
     out.kind = CustomPlaceholder::Kind::RandInt;
     out.length = o.rand_int_length;
@@ -174,8 +176,8 @@ bool parsePlaceholderSpec(std::string_view spec, const Options& o,
 }
 
 bool buildCustomTemplate(const Options& o, std::string& head,
-                         std::vector<CustomPlaceholder>& placeholders,
-                         std::size_t& max_str_len, std::string& error) {
+                         std::vector<CustomPlaceholder>& placeholders, std::size_t& max_str_len,
+                         std::string& error) {
   std::vector<std::string> tokens;
   if (!tokenizeCommand(o.cmd_template, tokens, error)) return false;
 
@@ -256,9 +258,13 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
       has_inline_value = true;
     }
     if (arg == "--max-inflight")
-      return fail(error, "--max-inflight was removed. Use --pipeline-len N for batches or omit it for one request per connection.");
+      return fail(error,
+                  "--max-inflight was removed. Use --pipeline-len N for batches or omit it for one "
+                  "request per connection.");
     if (arg == "--command")
-      return fail(error, "--command was removed. Use --cmd TEMPLATE instead (e.g. --cmd 'PING', --cmd 'GET __rand__int__', --cmd 'HGETALL __rand__int__').");
+      return fail(error,
+                  "--command was removed. Use --cmd TEMPLATE instead (e.g. --cmd 'PING', --cmd "
+                  "'GET __rand__int__', --cmd 'HGETALL __rand__int__').");
     if (!has_inline_value) {
       if (++i == argc) return fail(error, "missing value for " + arg);
       value = argv[i];
@@ -266,21 +272,31 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
     bool ok = true;
     if (arg == "--server") {
       sockaddr_in address{};
-      ok = conn_util::Endpoint::parse(std::string(value), &o.server) &&
-           o.server.host() != "*" && o.server.host() != "0" && o.server.toSockAddr(&address);
+      ok = conn_util::Endpoint::parse(std::string(value), &o.server) && o.server.host() != "*" &&
+           o.server.host() != "0" && o.server.toSockAddr(&address);
     } else if (arg == "--cmd") {
       o.cmd_template = std::string(value);
       cmd_given = true;
-    } else if (arg == "--qps") ok = number(value, o.qps);
-    else if (arg == "--threads") ok = number(value, o.threads);
-    else if (arg == "--clients") ok = number(value, o.clients);
-    else if (arg == "--rand_int_count" || arg == "--rand-int-count") ok = number(value, o.rand_int_count);
-    else if (arg == "--rand_int_length" || arg == "--rand-int-length") ok = number(value, o.rand_int_length);
-    else if (arg == "--rand_str_length" || arg == "--rand-str-length") ok = number(value, o.rand_str_length, true);
-    else if (arg == "--pipeline-len") ok = number(value, o.pipeline_len);
-    else if (arg == "--timeout-ms") ok = number(value, o.timeout_ms);
-    else if (arg == "--seconds") ok = number(value, o.seconds);
-    else return fail(error, "unknown option " + arg);
+    } else if (arg == "--qps")
+      ok = number(value, o.qps);
+    else if (arg == "--threads")
+      ok = number(value, o.threads);
+    else if (arg == "--clients")
+      ok = number(value, o.clients);
+    else if (arg == "--rand_int_count" || arg == "--rand-int-count")
+      ok = number(value, o.rand_int_count);
+    else if (arg == "--rand_int_length" || arg == "--rand-int-length")
+      ok = number(value, o.rand_int_length);
+    else if (arg == "--rand_str_length" || arg == "--rand-str-length")
+      ok = number(value, o.rand_str_length, true);
+    else if (arg == "--pipeline-len")
+      ok = number(value, o.pipeline_len);
+    else if (arg == "--timeout-ms")
+      ok = number(value, o.timeout_ms);
+    else if (arg == "--seconds")
+      ok = number(value, o.seconds);
+    else
+      return fail(error, "unknown option " + arg);
     if (!ok) return fail(error, "invalid value for " + arg);
   }
   if (!o.server.port() || !cmd_given || !o.qps)
@@ -301,12 +317,18 @@ void usage(std::ostream& out) {
   out << "usage: proxy-benchmark --server IPv4:port --cmd TEMPLATE --qps N\n"
          "       [--threads 1] [--clients 50] [--rand_int_count 10000] [--rand_int_length 16]\n"
          "       [--rand_str_length 16] [--timeout-ms 1000] [--pipeline-len 1] [--seconds 30]\n"
-         "All clients connect before measurement. An idle connection sends up to --pipeline-len commands\n"
-         "and waits for every reply in the batch. The default is one request per connection at a time.\n"
-         "--cmd accepts any RESP2 command (e.g. 'PING', 'GET __rand__int__', 'SET __rand__int__ __rand_str__',\n"
-         "'HGETALL __rand__int__', 'HMSET __rand__int__ __rand_str__ __rand__int__ __rand_str__').\n"
-         "Each __rand__int__ (or __rand__int:COUNT__ / __rand__int:START:COUNT__) and __rand_str__\n"
-         "(or __rand_str:LEN__) is replaced independently per request. Any non-error RESP2 reply succeeds.\n";
+         "All clients connect before measurement. An idle connection sends up to --pipeline-len "
+         "commands\n"
+         "and waits for every reply in the batch. The default is one request per connection at a "
+         "time.\n"
+         "--cmd accepts any RESP2 command (e.g. 'PING', 'GET __rand__int__', 'SET __rand__int__ "
+         "__rand_str__',\n"
+         "'HGETALL __rand__int__', 'HMSET __rand__int__ __rand_str__ __rand__int__ "
+         "__rand_str__').\n"
+         "Each __rand__int__ (or __rand__int:COUNT__ / __rand__int:START:COUNT__) and "
+         "__rand_str__\n"
+         "(or __rand_str:LEN__) is replaced independently per request. Any non-error RESP2 reply "
+         "succeeds.\n";
 }
 
 std::string_view Workload::frame(std::size_t seed, std::string& scratch) const {

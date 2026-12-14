@@ -1,9 +1,9 @@
-#include "redis_proxy/buffer.h"
 #include "redis_proxy/co_socket.h"
-#include "conn_util/socket_utils.h"
-#include "test_common.h"
 
-#include "co_routine.h"
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <cerrno>
@@ -11,11 +11,12 @@
 #include <csignal>
 #include <cstring>
 #include <iostream>
-#include <pthread.h>
-#include <sys/socket.h>
-#include <sys/time.h>
 #include <thread>
-#include <unistd.h>
+
+#include "co_routine.h"
+#include "conn_util/socket_utils.h"
+#include "redis_proxy/buffer.h"
+#include "test_common.h"
 
 namespace {
 std::atomic<int> g_alarm_count{0};
@@ -43,16 +44,14 @@ int main() {
     redis_proxy::BufferBlock* block = pool.acquire();
     std::memcpy(block->writePtr(), "hello", 5);
     block->advanceEnd(5);
-    output.append(
-        redis_proxy::BufferSlice::retain(block, block->begin(), block->size()));
+    output.append(redis_proxy::BufferSlice::retain(block, block->begin(), block->size()));
     block->release();
   }
   {
     redis_proxy::BufferBlock* block = pool.acquire();
     std::memcpy(block->writePtr(), " world", 6);
     block->advanceEnd(6);
-    output.append(
-        redis_proxy::BufferSlice::retain(block, block->begin(), block->size()));
+    output.append(redis_proxy::BufferSlice::retain(block, block->begin(), block->size()));
     block->release();
   }
 
@@ -76,9 +75,7 @@ int main() {
   });
   co::co_resume(writer);
   co::co_resume(reader);
-  co::co_eventloop(
-      [](void* arg) -> int { return *static_cast<bool*>(arg) ? -1 : 0; },
-      &done);
+  co::co_eventloop([](void* arg) -> int { return *static_cast<bool*>(arg) ? -1 : 0; }, &done);
 
   // EINTR during readSome and writeAll must be retried rather than treated as I/O failure.
   struct sigaction sa{};

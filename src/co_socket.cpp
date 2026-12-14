@@ -1,15 +1,15 @@
 #include "redis_proxy/co_socket.h"
 
-#include "co_routine.h"
-
-#include <cerrno>
-#include <cstring>
-
 #include <dlfcn.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <unistd.h>
+
+#include <cerrno>
+#include <cstring>
+
+#include "co_routine.h"
 
 namespace redis_proxy {
 namespace {
@@ -43,8 +43,8 @@ ssize_t RawWrite(int fd, const void* buf, std::size_t len) {
 #endif
 }
 
-int AppendVectors(iovec* out, int room, const BufferChain& chain,
-                  std::size_t index, std::size_t offset) {
+int AppendVectors(iovec* out, int room, const BufferChain& chain, std::size_t index,
+                  std::size_t offset) {
   const std::size_t total = chain.sliceCount();
   int used = 0;
   for (; index < total && used < room; ++index) {
@@ -154,8 +154,7 @@ Status CoSocket::connectTo(const Endpoint& endpoint, int timeout_ms) {
   return Status::Ok();
 }
 
-Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first,
-                          bool* filled) {
+Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first, bool* filled) {
   if (filled) *filled = false;
   bool should_wait = wait_first;
   for (;;) {
@@ -165,7 +164,6 @@ Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first,
       if (ret <= 0) {
         return Status::IoError("read timeout");
       }
-      should_wait = false;
     }
     std::size_t writable = 0;
     char* dst = out->reserveWritable(&writable);
@@ -193,7 +191,8 @@ Status CoSocket::writeAll(const BufferChain& chain, int timeout_ms) {
   return writeRemaining(chain, 0, timeout_ms);
 }
 
-Status CoSocket::tryWrite(const BufferChain* const* chains, std::size_t count, std::size_t* written) {
+Status CoSocket::tryWrite(const BufferChain* const* chains, std::size_t count,
+                          std::size_t* written) {
   iovec vec[kWriteVectors];
   int used = 0;
   for (std::size_t i = 0; i < count && used < kWriteVectors; ++i)

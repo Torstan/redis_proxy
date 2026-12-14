@@ -9,19 +9,18 @@
 namespace redis_proxy {
 
 class BackendPool {
-public:
-  BackendPool(const Config& config, BlockPool* pool,
-              uint32_t* activity_counter = nullptr);
+ public:
+  BackendPool(const Config& config, BlockPool* pool, uint32_t* activity_counter = nullptr);
 
   void start();
   void stop();
   bool isStopped() const;
   void detachOwner(ReplySink* owner);
-  BackendChannel* submit(ReplySink* owner, BackendChannel* current,
-                         BufferChain bytes, uint32_t command_count);
+  BackendChannel* submit(ReplySink* owner, BackendChannel* current, BufferChain bytes,
+                         uint32_t command_count);
   BackendChannel* channelForTest(std::size_t index);
 
-private:
+ private:
   BackendChannel* select(BackendChannel* current);
 
   Config config_;

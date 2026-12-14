@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
 #include <stdexcept>
 
 namespace redis_proxy {
@@ -22,7 +23,7 @@ void test_set_non_blocking() {
   int flags = fcntl(fd, F_GETFL, 0);
   close(fd);
 
-  if ((flags & O_NONBLOCK) == 0) {
+  if ((static_cast<unsigned>(flags) & static_cast<unsigned>(O_NONBLOCK)) == 0) {
     throw std::runtime_error("Socket is not non-blocking");
   }
 }

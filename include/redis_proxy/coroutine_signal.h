@@ -5,7 +5,7 @@
 namespace redis_proxy {
 
 class CoroutineSignal {
-public:
+ public:
   CoroutineSignal() = default;
   CoroutineSignal(const CoroutineSignal&) = delete;
   CoroutineSignal& operator=(const CoroutineSignal&) = delete;
@@ -14,7 +14,7 @@ public:
   void wait();
   bool pendingForTest() const;
 
-private:
+ private:
   co::CoCond cond_;
   bool pending_ = false;
 };

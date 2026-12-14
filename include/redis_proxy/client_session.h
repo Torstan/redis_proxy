@@ -16,10 +16,9 @@
 namespace redis_proxy {
 
 class ClientSession : public ReplySink {
-public:
-  ClientSession(int fd, const Config& config, CommandRules* rules,
-                BackendPool* backend_pool, BlockPool* pool,
-                uint32_t* activity_counter = nullptr);
+ public:
+  ClientSession(int fd, const Config& config, CommandRules* rules, BackendPool* backend_pool,
+                BlockPool* pool, uint32_t* activity_counter = nullptr);
 
   // Completion runs on the worker after both I/O loops exit. The callback
   // must defer destruction until control returns to the scheduler.
@@ -28,8 +27,8 @@ public:
   void onBackendReply(BufferChain reply) override;
   void onBackendFailure(const Status& status) override;
 
-private:
-  enum class State { kOpen, kDraining, kAborted };
+ private:
+  enum class State : std::uint8_t { kOpen, kDraining, kAborted };
   CoSocket socket_;
   Config config_;
   CommandRules* rules_;
