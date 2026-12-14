@@ -628,6 +628,10 @@ class BenchmarkTest(unittest.TestCase):
                 ["--cmd=GET __rand__int__", "--key-count=10"],
                 ["--cmd=GET __rand__int__", "--key-size=16"],
                 ["--cmd=GET __rand__int__", "--value-size=16"],
+                ["--cmd=SET k __rand_str:18446744073709551615__"],
+                ["--cmd=SET k __rand_str:100000000__"],
+                ["--cmd=GET __rand__int__", "--rand_int_length=100000000"],
+                ["--cmd=SET __rand_str:40000000__ __rand_str:40000000__"],
             ]
             for extra in bad_cases:
                 with self.subTest(extra=extra):
@@ -636,6 +640,12 @@ class BenchmarkTest(unittest.TestCase):
                         capture_output=True, text=True, timeout=12,
                     )
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            wildcard_server = subprocess.run(
+                [BINARY, "--server", "0.0.0.0:" + port, "--cmd=PING", "--qps", "1"],
+                capture_output=True, text=True, timeout=12,
+            )
+            self.assertEqual(wildcard_server.returncode, 2,
+                             wildcard_server.stdout + wildcard_server.stderr)
 
 
 if __name__ == "__main__":

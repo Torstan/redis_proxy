@@ -23,7 +23,9 @@ Count TokenBucket::arrivals(Time through) const {
     const Count rem = ns % kNsPerSec;
     return sec * rate_ + (rem * rate_) / kNsPerSec;
   }
-  return static_cast<Count>(static_cast<__uint128_t>(ns) * rate_ / kNsPerSec);
+  const __uint128_t total = static_cast<__uint128_t>(ns) * rate_ / kNsPerSec;
+  if (total >= std::numeric_limits<Count>::max()) return std::numeric_limits<Count>::max();
+  return static_cast<Count>(total);
 }
 
 Grant TokenBucket::retire(Count due, Count expired, Count demand) {
@@ -56,8 +58,9 @@ Time TokenBucket::nextArrival() const {
 }
 
 void Histogram::add(Clock::duration latency) {
-  Count ns = std::chrono::duration_cast<std::chrono::nanoseconds>(latency).count();
-  Count us = ns / 1000;
+  const auto raw_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(latency).count();
+  const Count ns = raw_ns > 0 ? static_cast<Count>(raw_ns) : 0;
+  const Count us = ns / 1000;
   unsigned shift = us < 256 ? 0 : 56 - __builtin_clzll(us);
   ++bins_[shift * 128 + (us >> shift)];
   ++count_;
@@ -76,6 +79,7 @@ void Histogram::merge(const Histogram& other) {
 double Histogram::percentile(unsigned per_mille) const {
   if (!count_) return 0;
   Count rank = count_ / 1000 * per_mille + (count_ % 1000 * per_mille + 999) / 1000;
+  if (rank == 0) rank = 1;
   for (std::size_t i = 0; i < bins_.size(); ++i) {
     if (bins_[i] < rank) {
       rank -= bins_[i];

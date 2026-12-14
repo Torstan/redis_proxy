@@ -32,6 +32,7 @@ bool number(std::string_view text, T& output, bool allow_zero = false) {
 }
 
 constexpr std::size_t kValueOffsets = std::size_t{1} << 20U;
+constexpr std::size_t kMaxFrameBytes = std::size_t{64} * 1024 * 1024;
 constexpr char kPrintableAlphabet[65] =
     "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-";
 
@@ -136,6 +137,10 @@ bool parsePlaceholderSpec(std::string_view spec, const Options& o, CustomPlaceho
         }
       }
     }
+    if (out.length > kMaxFrameBytes) {
+      error = "rand_int length exceeds maximum frame size";
+      return false;
+    }
     if (out.start > std::numeric_limits<std::size_t>::max() - (out.count - 1)) {
       error = "rand_int range overflows size_t";
       return false;
@@ -156,6 +161,10 @@ bool parsePlaceholderSpec(std::string_view spec, const Options& o, CustomPlaceho
       if (rest.front() != ':') return false;
       rest.remove_prefix(1);
       if (!number(rest, out.length, true)) return false;
+    }
+    if (out.length > kMaxFrameBytes) {
+      error = "rand_str length exceeds maximum frame size";
+      return false;
     }
     return true;
   };
@@ -190,14 +199,14 @@ bool buildCustomTemplate(const Options& o, std::string& head,
     std::string expanded;
     std::vector<CustomPlaceholder> local;
     std::size_t pos = 0;
+    auto hasRoom = [&](std::size_t n) { return n <= kMaxFrameBytes - expanded.size(); };
     while (pos < tok.size()) {
       const std::size_t open = tok.find("__", pos);
-      if (open == std::string::npos) {
-        expanded.append(tok.data() + pos, tok.size() - pos);
-        break;
-      }
-      const std::size_t close = tok.find("__", open + 2);
+      const std::size_t close =
+          open == std::string::npos ? std::string::npos : tok.find("__", open + 2);
       if (close == std::string::npos) {
+        if (!hasRoom(tok.size() - pos))
+          return fail(error, "compiled --cmd frame exceeds maximum size");
         expanded.append(tok.data() + pos, tok.size() - pos);
         break;
       }
@@ -212,7 +221,11 @@ bool buildCustomTemplate(const Options& o, std::string& head,
       CustomPlaceholder ph;
       std::string spec_error;
       if (parsePlaceholderSpec(spec, o, ph, spec_error)) {
-        expanded.append(tok.data() + pos, open - pos);
+        const std::size_t literal_len = open - pos;
+        if (!hasRoom(literal_len) || ph.length > kMaxFrameBytes - expanded.size() - literal_len) {
+          return fail(error, "compiled --cmd frame exceeds maximum size");
+        }
+        expanded.append(tok.data() + pos, literal_len);
         ph.offset = expanded.size();
         expanded.append(ph.length, ph.kind == CustomPlaceholder::Kind::RandInt ? '0' : 'a');
         if (ph.kind == CustomPlaceholder::Kind::RandStr) {
@@ -226,11 +239,18 @@ bool buildCustomTemplate(const Options& o, std::string& head,
                  spec.rfind("rand_str", 0) == 0 || spec.rfind("rand__str", 0) == 0) {
         return fail(error, "invalid placeholder __" + std::string(spec) + "__ in --cmd");
       } else {
-        expanded.append(tok.data() + pos, open + 2 - pos);
+        const std::size_t literal_len = open + 2 - pos;
+        if (!hasRoom(literal_len)) return fail(error, "compiled --cmd frame exceeds maximum size");
+        expanded.append(tok.data() + pos, literal_len);
         pos = open + 2;
       }
     }
-    head += "$" + std::to_string(expanded.size()) + "\r\n";
+    const std::string bulk_header = "$" + std::to_string(expanded.size()) + "\r\n";
+    if (bulk_header.size() + 2 > kMaxFrameBytes - head.size() ||
+        expanded.size() > kMaxFrameBytes - head.size() - bulk_header.size() - 2) {
+      return fail(error, "compiled --cmd frame exceeds maximum size");
+    }
+    head += bulk_header;
     const std::size_t payload_start = head.size();
     head += expanded;
     head += "\r\n";
@@ -273,7 +293,7 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
     if (arg == "--server") {
       sockaddr_in address{};
       ok = conn_util::Endpoint::parse(std::string(value), &o.server) && o.server.host() != "*" &&
-           o.server.host() != "0" && o.server.toSockAddr(&address);
+           o.server.host() != "0" && o.server.host() != "0.0.0.0" && o.server.toSockAddr(&address);
     } else if (arg == "--cmd") {
       o.cmd_template = std::string(value);
       cmd_given = true;

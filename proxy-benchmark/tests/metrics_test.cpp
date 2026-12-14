@@ -87,5 +87,30 @@ int main() {
   b.close(start + 1100ms);
   RP_REQUIRE(reports.take(1, 2, w));
   RP_REQUIRE(w.latency.count() == 1 && w.latency.maximumUs() == 5000);
+
+  // F2 regression: TokenBucket::arrivals must saturate rather than wrap uint64_t.
+  {
+    constexpr Count kNearMax = std::numeric_limits<Count>::max() - 7;
+    TokenBucket sat1(kNearMax, start);
+    TokenBucket sat2(kNearMax, start);
+    const Count a1 = sat1.discardThrough(start + 999ms);
+    const Count a2 = sat2.discardThrough(start + 1038ms);
+    RP_REQUIRE(a2 >= a1);
+    RP_REQUIRE(a2 == std::numeric_limits<Count>::max());
+  }
+
+  // F3 & F4 regressions: negative latencies clamp to 0; percentile(0) returns min bucket.
+  {
+    Histogram neg;
+    neg.add(-5000ns);
+    RP_REQUIRE(neg.count() == 1);
+    RP_REQUIRE(neg.maximumUs() == 0.0);
+    RP_REQUIRE(neg.averageUs() == 0.0);
+
+    Histogram pos;
+    pos.add(500us);
+    RP_REQUIRE(pos.percentile(0) >= 500.0 && pos.percentile(0) <= pos.maximumUs());
+  }
+
   return 0;
 }
