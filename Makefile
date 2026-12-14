@@ -1,4 +1,4 @@
-.PHONY: all init update update-jemalloc update-libco update-cpp_util clean status help ensure-submodules configure build format lint test test-redis build-asan test-asan build-ubsan test-ubsan build-tsan test-tsan test-sanitizers bench
+.PHONY: all init update update-jemalloc update-libco update-cpp_util clean status help ensure-submodules configure build format lint test test-redis build-asan test-asan build-ubsan test-ubsan build-tsan test-tsan test-sanitizers bench verify-formal verify-formal-mutate
 
 BUILD_TYPE ?= Release
 CMAKE_ARGS ?=
@@ -66,6 +66,8 @@ help:
 	@echo "  make test-sanitizers - Run test-asan, test-ubsan, and test-tsan"
 	@echo "  make test-redis      - Run Redis unit tests against a local redis_proxy"
 	@echo "  make bench           - Run single-worker benchmark"
+	@echo "  make verify-formal   - Run TLA+ / TLC state-machine verification (Safety + Liveness)"
+	@echo "  make verify-formal-mutate - Run TLA+ defect & mutation negative checks"
 	@echo "  make clean           - Remove build directories"
 	@echo "  make help            - Show this help message"
 
@@ -127,3 +129,9 @@ test-sanitizers: test-asan test-ubsan test-tsan
 
 bench: build
 	./bench/run_single_worker_qps.sh
+
+verify-formal:
+	bash formal/scripts/run_tla.sh verify
+
+verify-formal-mutate:
+	bash formal/scripts/run_tla.sh --mutate

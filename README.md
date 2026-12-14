@@ -133,6 +133,17 @@ bash tests/redis/run_unit_tests.sh 127.0.0.1 6379
 
 `integration_proxy_test` 同样会自行启动临时 Redis 和代理；若 `PATH` 中没有 `redis-server`，该用例会打印跳过信息并退出，而 `redis_unit_tests` / `make test-redis` 会直接报错退出。
 
+### 形式化验证
+
+仓库在 [`formal/`](formal/) 维护零生产入侵的轻量 TLA+ 状态机模型，用于穷举检验 `ClientSession` / `BackendChannel` / `BackendPool` / `CoroutineSignal` 的并发安全与活性（不影响默认 `make test` 离线门禁，决策见 [D013](DECISIONS.md#d013-仅在协程状态机层保留轻量-tla-形式化验证)）：
+
+```bash
+make verify-formal         # TLA+ / TLC 穷举验证（8 条安全性 + 2 条活性，需 JDK 21 与 tla2tools.jar）
+make verify-formal-mutate  # 运行缺陷复现与变异负例（验证模型能捕获真实缺陷）
+```
+
+工具准备与范围边界见 [`formal/README.md`](formal/README.md)。
+
 保持本地示例中的 Redis 和代理运行，分别测量直连和代理路径的 `PING` 吞吐量。两次测试使用相同的客户端数、流水线深度和运行时间，工具以 JSON 输出每秒请求数（QPS）。
 
 ```bash

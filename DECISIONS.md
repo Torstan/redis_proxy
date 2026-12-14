@@ -180,3 +180,25 @@
 3. `Connection::parseReplies` 移除 `consumeGetBulk` 与 `redis::UnpackOne` 兜底分支，统一使用单一 O(1) 内存流式状态机 `consumeReply` 消费任意合法 RESP2 回复（含 `HGETALL` 返回的 `*0\r\n` 与数百 KiB 大数组，并在顶层 header 跨包切分时不提前变更状态），顶层 `-` 错误计入 `reply_errors` 并保持 FIFO 对齐。
 
 **取舍与复核**　不再由压测器自身承担“单轮不重复预填 N 个键”的职责，批量预填交由外围测试/压测脚本（如 `RespClient` 流水线 `SET`/`HSET`/`SADD`）完成；换取压测客户端收发与解析彻底单一路径、减少双套状态与维护成本。若未来需要压测器内置有限顺序写入，可在 `--cmd` 占位符体系中按需增量扩展。
+
+---
+
+## D013: 仅在协程状态机层保留轻量 TLA+ 形式化验证
+
+- **状态**：已接受（2026-12-14）
+- **位置**：[`formal/tla/ProxySessionChannel.tla`](formal/tla/ProxySessionChannel.tla)、[`formal/scripts/run_tla.sh`](formal/scripts/run_tla.sh)、[`Makefile`](Makefile)
+
+**背景**　仓库最容易在重构中引入隐蔽回归的逻辑集中在协作式协程交错：`ClientSession`、`BackendChannel`、`BackendPool` 与 `CoroutineSignal` 之间的 D008 合写与 `detachOwner` 回复流对齐、D011 直写快路径互斥、本地校验错误等待屏障、空闲后端 `read_timeout_ms` 交互及关闭活性。初期曾并行试验过 ESBMC 代码级 BMC（含 8 个伪 STL 适配头与 Docker 镜像）和 C++ 轨迹插桩验证，但总体膨胀至 4,000+ 行且入侵生产代码，对纯函数模块（`RespParser` / `Buffer` / `CommandRules`）的维护成本远高于收益。
+
+**决策**　将形式化验证收敛为**零生产代码入侵、无 Docker 依赖**的单一轻量 TLA+ 层（`formal/` 共 ~730 行），作为可选入口挂载到 `make verify-formal` / `make verify-formal-mutate`，不影响默认 `make test` 离线门禁：
+
+1. **状态机穷举验证（TLC）**：在 [`formal/tla/ProxySessionChannel.tla`](formal/tla/ProxySessionChannel.tla) 建模 `ClientSession`、`BackendChannel`、`BackendPool` 与 `CoroutineSignal` 的协作式挂起点，验证 8 条安全性不变式（严格 FIFO、单通道亲和、`queued_commands_` 守恒、后端线序对齐、D011 直写互斥与 `client_out_bytes_` 守恒、退出后无悬空 `ReplySink*`、正常 `drain` 不丢回复、空闲后端读超时不误杀健康连接/新请求）以及 2 条活性属性（`drain/abort` 必终止、`stop` 必达 `Stopped`）。
+2. **缺陷与变异负例校准**：`make verify-formal-mutate` 包含 4 组负例——直接复现现有 `src/backend_channel.cpp:160` 空闲 `read_timeout_ms` 误杀缺陷（`FixIdleReadTimeout = FALSE`），以及去掉 D011 `client_out_bytes_ == 0` 守卫、漏清空 `pending_queue_` 悬空指针、漏发 `writer_signal_.notify()` 死锁 3 组变异——验证模型具备真实检出能力。
+
+**否决的替代方案**
+- **保留 ESBMC C++ BMC 与自研 STL compat 层**：2,000+ 行适配成本高、依赖 Docker 且受限于小展开界；解析器、缓冲区与规则表等纯函数模块的缺陷挖掘更适合轻量 Fuzzing（如 libFuzzer + ASan/UBSan）与单元测试。
+- **保留手工剧本的 C++ Trace 插桩**：需修改 `src/client_session.cpp`、`src/backend_channel.cpp` 与 `CMakeLists.txt`，且仅回放固定剧本，维护成本高于收益。
+
+**边界与复核条件**
+- TLA+ 在有限会话/通道/命令数配置下穷举，不覆盖 OS 内核 TCP 语义、`libco` 汇编切换或非状态机模块。
+- 当修改 `ClientSession` / `BackendChannel` / `BackendPool` / `CoroutineSignal` 的挂起点、队列或超时策略时，同步更新模型并运行 `make verify-formal` 与 `make verify-formal-mutate`。回滚仅需删除 `formal/` 与 `Makefile` 中两个可选目标，对生产构建零影响。
