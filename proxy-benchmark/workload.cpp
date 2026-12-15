@@ -6,7 +6,6 @@
 #include <limits>
 #include <ostream>
 #include <random>
-#include <stdexcept>
 #include <utility>
 
 #include "redis/resp.h"
@@ -325,10 +324,6 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
   if (o.clients > std::numeric_limits<std::size_t>::max() / o.pipeline_len ||
       o.qps > std::numeric_limits<std::uint64_t>::max() / static_cast<unsigned>(o.seconds))
     return fail(error, "requested workload exceeds the counter range");
-  std::string head;
-  std::vector<CustomPlaceholder> placeholders;
-  std::size_t max_str_len = 0;
-  if (!buildCustomTemplate(o, head, placeholders, max_str_len, error)) return false;
   options = std::move(o);
   return true;
 }
@@ -370,21 +365,23 @@ std::string_view Workload::frame(std::size_t seed, std::string& scratch) const {
   return scratch;
 }
 
-Workload::Workload(const Options& options) {
+bool Workload::compile(const Options& options, std::string& error) {
   std::size_t max_str_len = 0;
-  std::string error;
   if (!buildCustomTemplate(options, head_, placeholders_, max_str_len, error)) {
-    throw std::invalid_argument(error);
+    return false;
   }
+  value_pool_.clear();
   if (max_str_len > 0) {
-    if (max_str_len > value_pool_.max_size() - (kValueOffsets - 1))
-      throw std::length_error("rand_str exceeds buffer size limit");
+    if (max_str_len > value_pool_.max_size() - (kValueOffsets - 1)) {
+      return fail(error, "rand_str exceeds buffer size limit");
+    }
     std::random_device random;
     std::seed_seq seed{random(), random(), random(), random()};
     std::mt19937_64 rng(seed);
     value_pool_.resize(kValueOffsets - 1 + max_str_len);
     fillPrintableRandom(value_pool_, rng);
   }
+  return true;
 }
 
 }  // namespace benchmark

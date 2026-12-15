@@ -189,7 +189,7 @@
 
     <section class="section" id="session" aria-labelledby="session-title">
       <h2 id="session-title">会话如何保持流水线顺序</h2>
-      <p class="intro">读协程用 <code>peekFrame</code> 识别完整命令，按命令名与参数数量校验，把连续通过的帧合成一批。写协程从同一个输出队列取 Redis 回复和本地错误，按入队顺序回写。</p>
+      <p class="intro">读协程用 <code>peekFrameView</code> 识别完整命令，按命令名与参数数量校验，把连续通过的帧合成一批。写协程从同一个输出队列取 Redis 回复和本地错误，按入队顺序回写。</p>
       <figure>
         <div class="stage plate">
           <svg class="drawing" viewBox="0 0 1040 310" role="img" aria-labelledby="seq-title seq-desc">

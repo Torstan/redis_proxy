@@ -40,7 +40,8 @@ void usage(std::ostream& out);
 
 class Workload {
  public:
-  explicit Workload(const Options& options);
+  Workload() = default;
+  bool compile(const Options& options, std::string& error);
 
   std::size_t frameBytes() const { return head_.size(); }
   bool hasPlaceholders() const { return !placeholders_.empty(); }

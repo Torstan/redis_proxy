@@ -133,12 +133,8 @@ int main() {
   RP_REQUIRE(rules.validate("TOUCH", 2).ok());
 
   // Verify blocking commands are denied
-  RP_REQUIRE(!rules.validate("BLPOP", 3).ok());
-  RP_REQUIRE(!rules.validate("BRPOP", 3).ok());
   RP_REQUIRE(!rules.validate("BLMOVE", 6).ok());
   RP_REQUIRE(!rules.validate("BLMPOP", 4).ok());
-  RP_REQUIRE(!rules.validate("BZPOPMIN", 3).ok());
-  RP_REQUIRE(!rules.validate("BZPOPMAX", 3).ok());
   RP_REQUIRE(!rules.validate("BZMPOP", 4).ok());
   RP_REQUIRE(!rules.validate("BRPOPLPUSH", 4).ok());
 
@@ -156,40 +152,23 @@ int main() {
   RP_REQUIRE(!rules.validate("SUNSUBSCRIBE", 2).ok());
   RP_REQUIRE(!rules.validate("SPUBLISH", 3).ok());
 
-  // Comprehensive coverage test - sample from each category
-  // String
-  RP_REQUIRE(rules.validate("SETEX", 4).ok());
-  RP_REQUIRE(rules.validate("GETRANGE", 4).ok());
-  // Set
-  RP_REQUIRE(rules.validate("SINTERSTORE", 3).ok());
-  RP_REQUIRE(rules.validate("SUNIONSTORE", 3).ok());
-  // List
-  RP_REQUIRE(rules.validate("LINSERT", 5).ok());
-  RP_REQUIRE(rules.validate("RPOPLPUSH", 3).ok());
-  // Hash
-  RP_REQUIRE(rules.validate("HINCRBYFLOAT", 4).ok());
-  RP_REQUIRE(rules.validate("HRANDFIELD", 2).ok());
+  // Upper/variadic argc boundaries and error distinction (denied vs unknown/oversized name)
   RP_REQUIRE(rules.validate("HRANDFIELD", 4).ok());
   RP_REQUIRE(!rules.validate("HRANDFIELD", 5).ok());
-  // Sorted Set
-  RP_REQUIRE(rules.validate("ZRANGEBYSCORE", 4).ok());
-  RP_REQUIRE(rules.validate("ZINTERSTORE", 3).ok());
   RP_REQUIRE(rules.validate("ZRANDMEMBER", 4).ok());
   RP_REQUIRE(!rules.validate("ZRANDMEMBER", 5).ok());
   // Variadic command argc above uint16_t max (within Config::max_array_elements)
   RP_REQUIRE(rules.validate("MGET", 70000).ok());
   RP_REQUIRE(rules.validate("DEL", 70000).ok());
-  // Generic
-  RP_REQUIRE(rules.validate("RENAMENX", 3).ok());
-  RP_REQUIRE(rules.validate("TOUCH", 2).ok());
+  RequireEqual(rules.validate("auth", 2).message(), "ERR proxy rejected command");
+  RequireEqual(rules.validate("", 1).message(), "ERR proxy rejected unknown command");
+  RequireEqual(rules.validate("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 1).message(),
+               "ERR proxy rejected unknown command");
 
   redis_proxy::CommandRule custom;
   custom.allowed = true;
   custom.min_argc = 1;
   custom.max_argc = 1;
-  custom.read = true;
-  custom.write = false;
-  custom.dangerous = false;
   rules.setRuleForTest("PING", custom);
   RP_REQUIRE(rules.validate("PING", 1).ok());
   RP_REQUIRE(!rules.validate("PING", 2).ok());

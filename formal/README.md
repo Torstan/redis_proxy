@@ -8,7 +8,7 @@ Lightweight, zero-production-diff TLA+ state-machine verification for `redis_pro
 
 - **Safety**: strict client reply FIFO, single-channel affinity, `queued_commands_` conservation, Redis wire-stream alignment, D011 direct-write fast-path exclusion & `client_out_bytes_` conservation, no dangling `ReplySink*` after `finishLoop()`, complete drain delivery, and no spurious idle `read_timeout_ms` teardown (`Inv_NoSpuriousIdleTimeout`).
 - **Liveness**: every draining/aborted session eventually finishes both loops; every channel with `stop_requested_` eventually reaches `Stopped`.
-- **Negative checks (`--mutate`)**: reproduces the real `src/backend_channel.cpp:160` idle `read_timeout_ms` defect (`FixIdleReadTimeout = FALSE`) plus 3 injected defects (dropped D011 guard, omitted `pending_queue_` detach, lost `reader_done_` wakeup).
+- **Negative checks (`--mutate`)**: reproduces the historical `BackendChannel::readerLoop` idle `read_timeout_ms` defect (`FixIdleReadTimeout = FALSE`, fixed in commit `e0b1832`) plus 3 injected defects (dropped D011 guard, omitted `pending_queue_` detach, lost `reader_done_` wakeup).
 
 ## Usage
 

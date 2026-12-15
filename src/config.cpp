@@ -105,8 +105,7 @@ bool LoadConfigFile(const std::string& path, Config* out) {
   if (!ParseConfigFile(path, out)) {
     return false;
   }
-  std::string error;
-  return ValidateConfig(*out, &error);
+  return ValidateConfig(*out);
 }
 
 bool LoadConfigFromArgs(int argc, char** argv, Config* out) {
@@ -141,42 +140,35 @@ bool LoadConfigFromArgs(int argc, char** argv, Config* out) {
       return false;
     }
   }
-  std::string error;
-  if (!ValidateConfig(cfg, &error)) {
+  if (!ValidateConfig(cfg)) {
     return false;
   }
   *out = std::move(cfg);
   return true;
 }
 
-bool ValidateConfig(const Config& config, std::string* error) {
+bool ValidateConfig(const Config& config) {
   sockaddr_in addr{};
   if (config.listen.port() == 0 || !config.listen.toSockAddr(&addr)) {
-    if (error) *error = "invalid listen endpoint";
     return false;
   }
   if (config.redis.port() == 0 || config.redis.host() == "*" || config.redis.host() == "0" ||
       config.redis.host() == "0.0.0.0" || !config.redis.toSockAddr(&addr)) {
-    if (error) *error = "invalid redis endpoint";
     return false;
   }
   if (config.workers <= 0) {
-    if (error) *error = "workers must be positive";
     return false;
   }
   if (config.backend_conns_per_worker <= 0 || config.backend_conns_per_worker > 4) {
-    if (error) *error = "backend_conns_per_worker must be 1..4";
     return false;
   }
   if (config.max_request_bytes == 0 || config.max_bulk_bytes == 0 ||
       config.max_array_elements == 0 || config.max_pipeline_commands_per_read == 0 ||
       config.max_client_output_bytes == 0) {
-    if (error) *error = "limits must be positive";
     return false;
   }
   if (config.connect_timeout_ms <= 0 || config.read_timeout_ms <= 0 ||
       config.write_timeout_ms <= 0) {
-    if (error) *error = "timeouts must be positive";
     return false;
   }
   return true;

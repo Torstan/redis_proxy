@@ -163,8 +163,9 @@ int main(int argc, char** argv) {
     return 0;
   }
   Options options;
+  Workload workload;
   std::string error;
-  if (!parseOptions(argc, argv, options, error)) {
+  if (!parseOptions(argc, argv, options, error) || !workload.compile(options, error)) {
     std::cerr << error << '\n';
     usage(std::cerr);
     return 2;
@@ -172,7 +173,6 @@ int main(int argc, char** argv) {
   std::signal(SIGPIPE, SIG_IGN);
   std::signal(SIGINT, [](int) { interrupted.store(true); });
   try {
-    Workload workload(options);
     if (interrupted) throw std::runtime_error("interrupted before measurement");
     measure(options, workload);
   } catch (const std::exception& e) {

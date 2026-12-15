@@ -13,8 +13,8 @@ int main() {
   input.append("*2\r\n$3\r\nGET\r\n$3\r\nkey\r\n");
 
   redis_proxy::RespParser parser;
-  redis_proxy::RespFrameInfo frame;
-  redis_proxy::ParseStatus status = parser.peekFrame(input, 0, &frame);
+  redis_proxy::RespFrameView frame;
+  redis_proxy::ParseStatus status = parser.peekFrameView(input, 0, &frame);
   RP_REQUIRE(status == redis_proxy::ParseStatus::kOk);
   RP_REQUIRE(frame.consumed == 22);
   RP_REQUIRE(frame.argc == 2);
@@ -23,17 +23,17 @@ int main() {
              "*2\r\n$3\r\nGET\r\n$3\r\nkey\r\n");
 
   input.append("*1\r\n$4\r\nPING");
-  status = parser.peekFrame(input, 0, &frame);
+  status = parser.peekFrameView(input, 0, &frame);
   RP_REQUIRE(status == redis_proxy::ParseStatus::kNeedMore);
 
   input.append("\r\n");
-  status = parser.peekFrame(input, 0, &frame);
+  status = parser.peekFrameView(input, 0, &frame);
   RP_REQUIRE(status == redis_proxy::ParseStatus::kOk);
   RequireEqual(frame.command_name, "PING");
   input.consume(frame.consumed);
 
   input.append("PING\r\n");
-  status = parser.peekFrame(input, 0, &frame);
+  status = parser.peekFrameView(input, 0, &frame);
   RP_REQUIRE(status == redis_proxy::ParseStatus::kError);
 
   redis_proxy::IoBuffer batch_input(&pool);
@@ -41,15 +41,15 @@ int main() {
   const std::string get = "*2\r\n$3\r\nGET\r\n$1\r\nk\r\n";
   batch_input.append(ping + get);
 
-  redis_proxy::RespFrameInfo first;
-  status = parser.peekFrame(batch_input, 0, &first);
+  redis_proxy::RespFrameView first;
+  status = parser.peekFrameView(batch_input, 0, &first);
   RP_REQUIRE(status == redis_proxy::ParseStatus::kOk);
   RP_REQUIRE(first.consumed == ping.size());
   RequireEqual(first.command_name, "PING");
   RP_REQUIRE(first.argc == 1);
 
-  redis_proxy::RespFrameInfo second;
-  status = parser.peekFrame(batch_input, first.consumed, &second);
+  redis_proxy::RespFrameView second;
+  status = parser.peekFrameView(batch_input, first.consumed, &second);
   RP_REQUIRE(status == redis_proxy::ParseStatus::kOk);
   RP_REQUIRE(second.consumed == get.size());
   RequireEqual(second.command_name, "GET");
@@ -60,8 +60,8 @@ int main() {
   redis_proxy::IoBuffer split_input(&small_pool);
   const std::string set_cmd = "*3\r\n$3\r\nSET\r\n$5\r\nsplit\r\n$5\r\nvalue\r\n";
   split_input.append(set_cmd + ping);
-  redis_proxy::RespFrameInfo split_first;
-  status = parser.peekFrame(split_input, 0, &split_first);
+  redis_proxy::RespFrameView split_first;
+  status = parser.peekFrameView(split_input, 0, &split_first);
   RP_REQUIRE(status == redis_proxy::ParseStatus::kOk);
   RP_REQUIRE(split_first.consumed == set_cmd.size());
   RequireEqual(split_first.command_name, "SET");
@@ -70,11 +70,11 @@ int main() {
 
   redis_proxy::IoBuffer invalid_batch(&pool);
   invalid_batch.append(ping + "PING\r\n");
-  redis_proxy::RespFrameInfo valid_prefix;
-  status = parser.peekFrame(invalid_batch, 0, &valid_prefix);
+  redis_proxy::RespFrameView valid_prefix;
+  status = parser.peekFrameView(invalid_batch, 0, &valid_prefix);
   RP_REQUIRE(status == redis_proxy::ParseStatus::kOk);
-  redis_proxy::RespFrameInfo invalid_second;
-  status = parser.peekFrame(invalid_batch, valid_prefix.consumed, &invalid_second);
+  redis_proxy::RespFrameView invalid_second;
+  status = parser.peekFrameView(invalid_batch, valid_prefix.consumed, &invalid_second);
   RP_REQUIRE(status == redis_proxy::ParseStatus::kError);
   RP_REQUIRE(invalid_batch.readableBytes() == ping.size() + 6);
 
@@ -83,8 +83,8 @@ int main() {
   std::string large_request = "*4097\r\n$4\r\nMGET\r\n";
   for (int i = 0; i < 4096; ++i) large_request += "$1\r\nk\r\n";
   large_input.append(large_request);
-  redis_proxy::RespFrameInfo large_info;
-  RP_REQUIRE(parser.peekFrame(large_input, 0, &large_info) == redis_proxy::ParseStatus::kOk);
+  redis_proxy::RespFrameView large_info;
+  RP_REQUIRE(parser.peekFrameView(large_input, 0, &large_info) == redis_proxy::ParseStatus::kOk);
   RP_REQUIRE(large_info.argc == 4097);
   RP_REQUIRE(large_info.consumed == large_request.size());
 
@@ -103,18 +103,19 @@ int main() {
   fragmented_parser.setLimits(2 * 1024 * 1024, 1000000, 8);
   redis_proxy::IoBuffer fragmented(&pool);
   fragmented.append("*1000000\r\n");
-  const auto fragmented_status = fragmented_parser.peekFrame(fragmented, 0, &large_info);
+  const auto fragmented_status = fragmented_parser.peekFrameView(fragmented, 0, &large_info);
   RP_REQUIRE(fragmented_status == redis_proxy::ParseStatus::kNeedMore);
 
   // A byte limit applies to each frame, not to the whole buffered pipeline.
   parser.setLimits(1024, 100, 8, ping.size());
   redis_proxy::IoBuffer limited(&pool);
   limited.append(ping + ping);
-  RP_REQUIRE(parser.peekFrame(limited, 0, &first) == redis_proxy::ParseStatus::kOk);
-  RP_REQUIRE(parser.peekFrame(limited, first.consumed, &second) == redis_proxy::ParseStatus::kOk);
+  RP_REQUIRE(parser.peekFrameView(limited, 0, &first) == redis_proxy::ParseStatus::kOk);
+  RP_REQUIRE(parser.peekFrameView(limited, first.consumed, &second) ==
+             redis_proxy::ParseStatus::kOk);
   limited.clear();
   limited.append(get);
-  RP_REQUIRE(parser.peekFrame(limited, 0, &first) == redis_proxy::ParseStatus::kError);
+  RP_REQUIRE(parser.peekFrameView(limited, 0, &first) == redis_proxy::ParseStatus::kError);
 
   parser.setLimits(1024, 100, 2);
   limited.clear();
@@ -122,7 +123,7 @@ int main() {
   RP_REQUIRE(parser.nextReplyFrame(limited, &reply, &reply_size) ==
              redis_proxy::ParseStatus::kError);
 
-  // Large parser scratch_ must shrink after parsing an oversized array.
+  // Large command and reply arrays must parse cleanly and release temporary state.
   {
     redis_proxy::RespParser shrinking_parser;
     shrinking_parser.setLimits(2 * 1024 * 1024, 20000, 8);
@@ -131,13 +132,24 @@ int main() {
     std::string req = "*10001\r\n$4\r\nMGET\r\n";
     for (int i = 0; i < 10000; ++i) req += "$1\r\nk\r\n";
     big_array.append(req);
-    redis_proxy::RespFrameInfo info;
-    const auto st = shrinking_parser.peekFrame(big_array, 0, &info);
+    redis_proxy::RespFrameView info;
+    const auto st = shrinking_parser.peekFrameView(big_array, 0, &info);
     RP_REQUIRE(st == redis_proxy::ParseStatus::kOk);
     RP_REQUIRE(info.argc == 10001);
 
     // Draining a large multi-block IoBuffer must release linearized_ capacity.
     big_array.consume(info.consumed);
+    RP_REQUIRE(big_array.readableBytes() == 0);
+
+    // Large array reply exercises reply unpack scratch_ growth and shrinkScratch().
+    std::string big_reply = "*6000\r\n";
+    for (int i = 0; i < 6000; ++i) big_reply += "$1\r\nv\r\n";
+    big_array.append(big_reply);
+    redis_proxy::BufferChain big_reply_out;
+    std::size_t big_reply_consumed = 0;
+    RP_REQUIRE(shrinking_parser.nextReplyFrame(big_array, &big_reply_out, &big_reply_consumed) ==
+               redis_proxy::ParseStatus::kOk);
+    RP_REQUIRE(big_reply_consumed == big_reply.size());
     RP_REQUIRE(big_array.readableBytes() == 0);
 
     // Incremental multi-block bulk frame must parse cleanly across chunks.
@@ -147,7 +159,7 @@ int main() {
     for (std::size_t pos = 0; pos < bulk_cmd.size(); pos += 1024) {
       const std::size_t n = std::min<std::size_t>(1024, bulk_cmd.size() - pos);
       streamed.append(std::string_view(bulk_cmd).substr(pos, n));
-      const auto s = shrinking_parser.peekFrame(streamed, 0, &info);
+      const auto s = shrinking_parser.peekFrameView(streamed, 0, &info);
       if (pos + n < bulk_cmd.size()) {
         RP_REQUIRE(s == redis_proxy::ParseStatus::kNeedMore);
       } else {
@@ -187,10 +199,14 @@ int main() {
                redis_proxy::ParseStatus::kError);
     buf.clear();
 
-    // Non-bulk element in command array must still be rejected.
-    buf.append("*2\r\n$3\r\nGET\r\n:1\r\n");
+    // Invalid command frames (non-bulk element, empty array, null bulk, exceeding limits).
     redis_proxy::RespFrameView view;
-    RP_REQUIRE(fast_parser.peekFrameView(buf, 0, &view) == redis_proxy::ParseStatus::kError);
+    for (const char* bad_cmd : {"*2\r\n$3\r\nGET\r\n:1\r\n", "*0\r\n", "*-1\r\n", "*1\r\n$-1\r\n",
+                                "*5\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\nc\r\n$1\r\nd\r\n$1\r\ne\r\n"}) {
+      buf.append(bad_cmd);
+      RP_REQUIRE(fast_parser.peekFrameView(buf, 0, &view) == redis_proxy::ParseStatus::kError);
+      buf.clear();
+    }
   }
 
   std::cout << "resp_parser_test passed\n";

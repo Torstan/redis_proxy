@@ -193,7 +193,7 @@
 **决策**　将形式化验证收敛为**零生产代码入侵、无 Docker 依赖**的单一轻量 TLA+ 层（`formal/` 共 ~730 行），作为可选入口挂载到 `make verify-formal` / `make verify-formal-mutate`，不影响默认 `make test` 离线门禁：
 
 1. **状态机穷举验证（TLC）**：在 [`formal/tla/ProxySessionChannel.tla`](formal/tla/ProxySessionChannel.tla) 建模 `ClientSession`、`BackendChannel`、`BackendPool` 与 `CoroutineSignal` 的协作式挂起点，验证 8 条安全性不变式（严格 FIFO、单通道亲和、`queued_commands_` 守恒、后端线序对齐、D011 直写互斥与 `client_out_bytes_` 守恒、退出后无悬空 `ReplySink*`、正常 `drain` 不丢回复、空闲后端读超时不误杀健康连接/新请求）以及 2 条活性属性（`drain/abort` 必终止、`stop` 必达 `Stopped`）。
-2. **缺陷与变异负例校准**：`make verify-formal-mutate` 包含 4 组负例——直接复现现有 `src/backend_channel.cpp:160` 空闲 `read_timeout_ms` 误杀缺陷（`FixIdleReadTimeout = FALSE`），以及去掉 D011 `client_out_bytes_ == 0` 守卫、漏清空 `pending_queue_` 悬空指针、漏发 `writer_signal_.notify()` 死锁 3 组变异——验证模型具备真实检出能力。
+2. **缺陷与变异负例校准**：`make verify-formal-mutate` 包含 4 组负例——回归复现历史 `BackendChannel::readerLoop` 空闲 `read_timeout_ms` 误杀缺陷（`FixIdleReadTimeout = FALSE`，生产代码已于 commit `e0b1832` 修复），以及去掉 D011 `client_out_bytes_ == 0` 守卫、漏清空 `pending_queue_` 悬空指针、漏发 `writer_signal_.notify()` 死锁 3 组变异——验证模型具备真实检出能力。
 
 **否决的替代方案**
 - **保留 ESBMC C++ BMC 与自研 STL compat 层**：2,000+ 行适配成本高、依赖 Docker 且受限于小展开界；解析器、缓冲区与规则表等纯函数模块的缺陷挖掘更适合轻量 Fuzzing（如 libFuzzer + ASan/UBSan）与单元测试。

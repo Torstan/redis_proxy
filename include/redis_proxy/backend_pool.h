@@ -24,7 +24,6 @@ class BackendPool {
   BackendChannel* select(BackendChannel* current);
 
   Config config_;
-  BlockPool* pool_;
   std::vector<std::unique_ptr<BackendChannel>> channels_;
 };
 

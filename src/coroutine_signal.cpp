@@ -17,6 +17,4 @@ void CoroutineSignal::wait() {
   pending_ = false;
 }
 
-bool CoroutineSignal::pendingForTest() const { return pending_; }
-
 }  // namespace redis_proxy

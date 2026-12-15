@@ -12,7 +12,6 @@ class CoroutineSignal {
 
   void notify();
   void wait();
-  bool pendingForTest() const;
 
  private:
   co::CoCond cond_;

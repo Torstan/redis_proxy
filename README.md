@@ -22,7 +22,7 @@ cmake --build build -j
 | --- | --- | --- |
 | `REDIS_PROXY_USE_JEMALLOC` | `ON` | 在构建目录内编译并链接仓库中的 jemalloc（不修改 `thirdparty/jemalloc`）。构建脚本使用 `make`，缺少 `configure` 时还需要 Autoconf。上面的快速构建示例关闭了此选项。 |
 | `REDIS_PROXY_BUILD_TESTS` | `ON` | 构建测试程序。 |
-| `REDIS_PROXY_BUILD_BENCH` | `ON` | 构建按批次往返的 `proxy_bench` 和固定 QPS 的 `proxy-benchmark`。 |
+| `REDIS_PROXY_BUILD_BENCH` | `ON` | 构建固定 QPS 的 `proxy-benchmark`。 |
 | `REDIS_PROXY_WERROR` | `ON` | 对项目自有目标启用严格编译器告警并将告警视为错误（`-Werror`，隔离 `thirdparty/`）。 |
 | `REDIS_PROXY_SANITIZER` | `none` | Sanitizer 模式：`none`、`asan`、`ubsan`、`asan_ubsan` 或 `tsan`（不可与 `REDIS_PROXY_USE_JEMALLOC=ON` 联用）。 |
 
@@ -143,13 +143,6 @@ make verify-formal-mutate  # 运行缺陷复现与变异负例（验证模型能
 ```
 
 工具准备与范围边界见 [`formal/README.md`](formal/README.md)。
-
-保持本地示例中的 Redis 和代理运行，分别测量直连和代理路径的 `PING` 吞吐量。两次测试使用相同的客户端数、流水线深度和运行时间，工具以 JSON 输出每秒请求数（QPS）。
-
-```bash
-./build/proxy_bench --port 6380 --clients 16 --pipeline 16 --seconds 10 --command PING
-./build/proxy_bench --port 6379 --clients 16 --pipeline 16 --seconds 10 --command PING
-```
 
 ### 固定 QPS 压测
 

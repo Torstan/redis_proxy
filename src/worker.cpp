@@ -17,14 +17,14 @@ Worker::Worker(int id, const Config& config, CommandRules* rules)
     : id_(id),
       config_(config),
       rules_(rules),
-      pool_(std::make_unique<BlockPool>(32 * 1024)),
-      backend_pool_(std::make_unique<BackendPool>(config, pool_.get(),
+      pool_(32 * 1024),
+      backend_pool_(config, &pool_,
 #if defined(__APPLE__)
-                                                  &tick_io_events_
+                    &tick_io_events_
 #else
-                                                  nullptr
+                    nullptr
 #endif
-                                                  )) {
+      ) {
 }
 
 Worker::~Worker() = default;
@@ -33,15 +33,7 @@ void Worker::start() {
   thread_ = std::thread([this]() { run(); });
 }
 
-void Worker::join() {
-  if (thread_.joinable()) {
-    thread_.join();
-  }
-}
-
 bool Worker::valid() const { return fd_notifier_.valid(); }
-
-int Worker::id() const { return id_; }
 
 void Worker::dispatchFd(int fd) {
   {
@@ -65,14 +57,13 @@ void Worker::reapFds() {
   while (!fds.empty()) {
     int fd = fds.front();
     fds.pop_front();
-    auto session =
-        std::make_unique<ClientSession>(fd, config_, rules_, backend_pool_.get(), pool_.get(),
+    auto session = std::make_unique<ClientSession>(fd, config_, rules_, &backend_pool_, &pool_,
 #if defined(__APPLE__)
-                                        &tick_io_events_
+                                                   &tick_io_events_
 #else
-                                        nullptr
+                                                   nullptr
 #endif
-        );
+    );
     auto* ptr = session.get();
     sessions_.emplace(ptr, std::move(session));
     ptr->start([this](ClientSession* finished) {
@@ -128,7 +119,7 @@ void Worker::maybeCoalesce() {
 
 void Worker::run() {
   if (!fd_notifier_.valid()) return;
-  backend_pool_->start();
+  backend_pool_.start();
   co::schedule(co::make_task([this]() {
     co::FdWatcher notifier_watcher;
     while (true) {

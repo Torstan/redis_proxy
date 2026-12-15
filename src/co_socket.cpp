@@ -99,13 +99,6 @@ CoSocket& CoSocket::operator=(CoSocket&& other) noexcept {
   return *this;
 }
 
-int CoSocket::release() {
-  watcher_.detach();
-  int fd = fd_;
-  fd_ = -1;
-  return fd;
-}
-
 void CoSocket::reset(int fd) {
   close();
   fd_ = fd;

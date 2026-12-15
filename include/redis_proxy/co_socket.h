@@ -20,7 +20,6 @@ class CoSocket {
   CoSocket& operator=(CoSocket&& other) noexcept;
 
   int fd() const { return fd_; }
-  int release();
   void reset(int fd);
   void close();
   // Interrupt outstanding I/O without recycling the descriptor underneath it.

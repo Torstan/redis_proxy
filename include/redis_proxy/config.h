@@ -26,6 +26,6 @@ struct Config {
 
 bool LoadConfigFile(const std::string& path, Config* out);
 bool LoadConfigFromArgs(int argc, char** argv, Config* out);
-bool ValidateConfig(const Config& config, std::string* error);
+bool ValidateConfig(const Config& config);
 
 }  // namespace redis_proxy

@@ -19,11 +19,7 @@ const char* BufferBlock::data() const { return data_.get(); }
 
 std::size_t BufferBlock::begin() const { return begin_; }
 
-std::size_t BufferBlock::end() const { return end_; }
-
 std::size_t BufferBlock::size() const { return end_ - begin_; }
-
-std::size_t BufferBlock::capacity() const { return capacity_; }
 
 uint32_t BufferBlock::refcount() const { return refcount_; }
 
@@ -45,19 +41,19 @@ void BufferBlock::reset() noexcept {
   refcount_ = 1;
 }
 
-BufferSlice::BufferSlice(BufferBlock* block, std::size_t offset, std::size_t length, bool add_ref)
+BufferSlice::BufferSlice(BufferBlock* block, std::size_t offset, std::size_t length)
     : block_(block), offset_(offset), length_(length) {
-  if (block_ && add_ref) {
+  if (block_) {
     block_->retain();
   }
 }
 
 BufferSlice BufferSlice::retain(BufferBlock* block, std::size_t offset, std::size_t length) {
-  return BufferSlice(block, offset, length, true);
+  return BufferSlice(block, offset, length);
 }
 
 BufferSlice::BufferSlice(const BufferSlice& other)
-    : BufferSlice(other.block_, other.offset_, other.length_, true) {}
+    : BufferSlice(other.block_, other.offset_, other.length_) {}
 
 BufferSlice& BufferSlice::operator=(const BufferSlice& other) {
   if (this != &other) {
@@ -201,8 +197,6 @@ void BlockPool::recycle(BufferBlock* block) noexcept {
     delete block;
   }
 }
-
-std::size_t BlockPool::blockSize() const { return block_size_; }
 
 std::size_t BlockPool::freeCountForTest() const { return free_.size(); }
 

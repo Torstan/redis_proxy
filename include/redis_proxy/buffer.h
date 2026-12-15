@@ -21,9 +21,7 @@ class BufferBlock {
   std::size_t writableBytes() const;
   const char* data() const;
   std::size_t begin() const;
-  std::size_t end() const;
   std::size_t size() const;
-  std::size_t capacity() const;
   uint32_t refcount() const;
 
   void advanceEnd(std::size_t n);
@@ -56,7 +54,7 @@ class BufferSlice {
   bool empty() const;
 
  private:
-  BufferSlice(BufferBlock* block, std::size_t offset, std::size_t length, bool add_ref);
+  BufferSlice(BufferBlock* block, std::size_t offset, std::size_t length);
   void reset() noexcept;
 
   BufferBlock* block_ = nullptr;
@@ -95,7 +93,6 @@ class BlockPool {
   explicit BlockPool(std::size_t block_size, std::size_t max_free_blocks = kDefaultMaxFreeBlocks);
   BufferBlock* acquire();
   void recycle(BufferBlock* block) noexcept;
-  std::size_t blockSize() const;
   std::size_t freeCountForTest() const;
 
  private:
