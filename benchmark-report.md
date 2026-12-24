@@ -1,6 +1,6 @@
 # `redis_proxy` 与 `proxy-benchmark` 性能压测与 CPU 优化报告（D011）
 
-本文汇总在 macOS ARM64 环境下针对 `redis_proxy`（`4 workers / 2 backend-conns`）与 `proxy-benchmark`（`2 threads / 100 clients / depth 1`）的剖析、扩展性对照、调优探索与最终验收压测数据，对应提交 `4c4a201` 及架构决策 [DECISIONS.md#D011](../DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦)。
+本文汇总在 macOS ARM64 环境下针对 `redis_proxy`（`4 workers / 2 backend-conns`）与 `proxy-benchmark`（`2 threads / 100 clients / depth 1`）的剖析、扩展性对照、调优探索与最终验收压测数据，对应提交 `4c4a201` 及架构决策 [DECISIONS.md#D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦)。
 
 ---
 
@@ -72,7 +72,7 @@
 | `4w/2b + 100c`, 20 QPS（多连接低速） | — → **20** | — → **2.2%** | — → **0.4%** | — → **0.2%** | — → **0.252 / 0.343 ms** |
 | 直连 Redis + `2t`, 100c, d1 | 280,451 → **272,998** | — | 123.3% → **107.6%** (-12.7%) | 99.5% → **99.4%** | 0.342 → **0.317 / 0.522 ms** |
 
-> 标注 `*` 的旧值为 [DECISIONS.md#D010](../DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化) 同机基线（关闭 jemalloc、10 万键）；其余旧值为本次同机同配置直测基线。
+> 标注 `*` 的旧值为 [DECISIONS.md#D010](DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化) 同机基线（关闭 jemalloc、10 万键）；其余旧值为本次同机同配置直测基线。
 
 ---
 

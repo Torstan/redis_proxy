@@ -156,9 +156,9 @@ cmake --build build-release --target proxy-benchmark -j
   --threads 4 --clients 50 --timeout-ms 1000 --seconds 30
 ```
 
-必填项为 `--server IPv4:port`、`--cmd TEMPLATE` 和所有线程合计的 `--qps`（命令数/秒），选项同时支持 `--flag value` 和 `--flag=value` 写法。默认 1 个线程、50 条连接。客户端在全部 `--clients` 条 TCP 连接就绪后打印表头并开始计时。旧的 `--command` 选项已合并到 `--cmd`（传入 `--command` 会给出迁移提示并退出）。
+必填项为 `--server IPv4:port`（不接受通配地址 `0.0.0.0`）、`--cmd TEMPLATE` 和所有线程合计的 `--qps`（命令数/秒），选项同时支持 `--flag value` 和 `--flag=value` 写法。默认 1 个线程、50 条连接。客户端在全部 `--clients` 条 TCP 连接就绪后打印表头并开始计时。旧的 `--command` 选项已合并到 `--cmd`（传入 `--command` 会给出迁移提示并退出）。
 
-`--cmd` 可压测任意 RESP2 命令（如 `PING`、`GET`、`SET`、`HGET`、`HSET`、`HMSET`、`HGETALL`、`SADD`、`SISMEMBER` 等），模板中每次出现的 `__rand__int__`（支持内联范围 `__rand__int:COUNT__` 或 `__rand__int:START:COUNT__`）和 `__rand_str__`（支持 `__rand_str:LEN__`，亦兼容 `__rand__str__`）都会在每条请求上独立替换，由 `--rand_int_count`（默认 10000）、`--rand_int_length`（默认 16）和 `--rand_str_length`（默认 16）控制。回复端以 O(1) 内存流式消费任意合法 RESP2 回复（含大数组与嵌套数组），任意非错误 RESP2 回复计成功，`-ERR`/`-WRONGTYPE` 等 `-` 错误回复计入 `reply_errors`。
+`--cmd` 可压测任意 RESP2 命令（如 `PING`、`GET`、`SET`、`HGET`、`HSET`、`HMSET`、`HGETALL`、`SADD`、`SISMEMBER` 等），编译后的单条命令帧与占位符长度上限为 64 MiB。模板中每次出现的 `__rand__int__`（支持内联范围 `__rand__int:COUNT__` 或 `__rand__int:START:COUNT__`）和 `__rand_str__`（支持 `__rand_str:LEN__`，亦兼容 `__rand__str__`）都会在每条请求上独立替换，由 `--rand_int_count`（默认 10000）、`--rand_int_length`（默认 16）和 `--rand_str_length`（默认 16）控制。回复端以 O(1) 内存流式消费任意合法 RESP2 回复（含大数组与嵌套数组），任意非错误 RESP2 回复计成功，`-ERR`/`-WRONGTYPE` 等 `-` 错误回复计入 `reply_errors`。
 
 ```bash
 # HMSET 多字段写入
@@ -187,6 +187,6 @@ cmake --build build-release --target proxy-benchmark -j
 
 每条统计行换行后立即刷新标准输出，管道也能逐行读取。到达结束条件或收到 Ctrl+C 后，程序等待在途请求收到回复或超时，再输出并刷新 `summary`。
 
-每条连接按 FIFO 匹配请求与 RESP2 回复。Redis 返回错误或可完整解析但不符合所测命令的回复时，只将当前请求计入 `reply_errors`。最老请求超时、协议出错或连接断开时，工具关闭连接，已到期项计入 `timeouts`，同连接上尚未到期的在途项计入 `disconnected`。重连后继续发送新请求。
+每条连接按 FIFO 匹配请求与 RESP2 回复。Redis 返回 `-` 错误回复时，只将当前请求计入 `reply_errors`。最老请求超时、协议出错或连接断开时，工具关闭连接，已到期项计入 `timeouts`，同连接上尚未到期的在途项计入 `disconnected`。重连后继续发送新请求。
 
 所有工作线程共享一个令牌桶，桶容量为 5 ms 的目标请求量（向上取整，至少一条）。连接空闲时，所属线程按本批能发送的命令数领取额度。可用 `summary` 核对 `planned = success + failed + dropped` 和 `failed = timeouts + disconnected + reply_errors`。可在独占测试实例上用 `INFO commandstats` 的执行次数增量核对服务端实收。
