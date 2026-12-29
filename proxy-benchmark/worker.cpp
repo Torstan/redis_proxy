@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <ctime>
 #include <stdexcept>
 #include <utility>
 
@@ -13,9 +12,9 @@
 #include <sys/event.h>
 #include <unistd.h>
 
+#include <ctime>
 #include <system_error>
 #else
-#include "co_routine.h"
 #include "conn_util/fd_notifier.h"
 #endif
 
@@ -34,7 +33,6 @@ std::mt19937_64 makeWorkerRng(bool has_placeholders, std::size_t index) {
   return std::mt19937_64(seed);
 }
 
-#ifdef __APPLE__
 inline void cpuRelax() noexcept {
 #if defined(__aarch64__)
   __asm__ __volatile__("yield" ::: "memory");
@@ -44,8 +42,13 @@ inline void cpuRelax() noexcept {
 }
 
 inline void paceSpinNs(std::uint64_t pause_ns) noexcept {
+#ifdef __APPLE__
   const std::uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + pause_ns;
   while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until) {
+#else
+  const Time until = Clock::now() + std::chrono::nanoseconds(pause_ns);
+  while (Clock::now() < until) {
+#endif
 #if defined(__aarch64__)
     __asm__ __volatile__("isb" ::: "memory");
 #elif defined(__x86_64__) || defined(__i386__)
@@ -54,6 +57,7 @@ inline void paceSpinNs(std::uint64_t pause_ns) noexcept {
   }
 }
 
+#ifdef __APPLE__
 bool hasPollFlag(short flags, int mask) {
   return (static_cast<unsigned>(flags) & static_cast<unsigned>(mask)) != 0;
 }
@@ -164,9 +168,11 @@ class Worker::WorkerPoll {
     }
     return n;
 #else
-    const int n =
-        co::co_poll(fds_.data(), static_cast<nfds_t>(fds_.size()),
-                    static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(delay).count()));
+    const int timeout_ms =
+        delay == Clock::duration::zero()
+            ? 0
+            : static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(delay).count());
+    const int n = ::poll(fds_.data(), static_cast<nfds_t>(fds_.size()), timeout_ms);
     if (n > 0) {
       if (fds_.back().revents) {
         control_.drain();
@@ -215,12 +221,12 @@ Worker::Worker(const Options& options, const Workload& workload, std::size_t ind
       stats_(reports),
       rng_(makeWorkerRng(workload.hasPlaceholders(), index)),
       pipeline_len_(options.pipeline_len),
-      timeout_(options.timeout_ms)
+      timeout_(options.timeout_ms),
+      multi_threaded_(options.threads > 1),
+      busy_poll_window_(options.busy_poll_us)
 #ifdef __APPLE__
       ,
-      multi_threaded_(options.threads > 1),
-      coalesce_enabled_(options.coalesce),
-      busy_poll_window_(options.busy_poll_us)
+      coalesce_enabled_(options.coalesce)
 #endif
 {
   const auto clients =
@@ -239,27 +245,7 @@ void Worker::wake() { poll_->wake(); }
 void Worker::launch() {
   thread_ = std::thread([this] {
     try {
-#ifdef __APPLE__
       run();
-#else
-      bool done = false;
-      auto* task = co::co_create([&] {
-        try {
-          run();
-        } catch (const std::exception& e) {
-          error_ = e.what();
-          failed_.store(true);
-        }
-        done = true;
-      });
-      if (!task) throw std::runtime_error("cannot create worker coroutine");
-      co::co_resume(task);
-      if (!done) {
-        co::co_eventloop([](void* p) { return *static_cast<bool*>(p) ? -1 : 0; }, &done);
-      }
-      if (!done) throw std::runtime_error("worker event loop stopped");
-      co::co_free(task);
-#endif
     } catch (const std::exception& e) {
       error_ = e.what();
       failed_.store(true);
@@ -320,18 +306,15 @@ Count Worker::dispatch(Count permits, Time send_now) {
     }
     if (conn.capacity() > 0) markIdle(idx);
   }
-#ifdef __APPLE__
   if (started > 0) idle_since_ = Time::min();
-#endif
   return started;
 }
 
 void Worker::run() {
 #ifdef __APPLE__
-  if (!coalesce_enabled_ || busy_poll_window_.count() > 0) {
-    (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-  }
+  (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
+  if (frame_heads_.empty()) frame_heads_.resize(1);
   auto& poll = *poll_;
   bool started = false, admission_closed = false;
   bool have_now = false;
@@ -404,7 +387,6 @@ void Worker::run() {
 
     Time wait_now = (idle_count_ > 0 || do_scan) ? Clock::now() : now;
     Clock::duration poll_delay = wake_at - wait_now;
-#ifdef __APPLE__
     bool busy_polling = false;
     if (busy_poll_window_.count() > 0 && stage == Stage::Measure && !admission_closed &&
         poll_delay > Clock::duration::zero()) {
@@ -417,11 +399,15 @@ void Worker::run() {
     }
     if (busy_polling) {
       poll_delay = Clock::duration::zero();
+#ifdef __APPLE__
       active_streak_ = 0;
       coalesce_us_ = 0;
-    } else if (coalesce_enabled_ && multi_threaded_ && connections_.size() >= 4 &&
-               stage == Stage::Measure && !admission_closed && idle_count_ == 0 &&
-               last_ready_count_ > 0 && run_.cutoff() == run_.deadline) {
+#endif
+    }
+#ifdef __APPLE__
+    else if (coalesce_enabled_ && multi_threaded_ && connections_.size() >= 4 &&
+             stage == Stage::Measure && !admission_closed && idle_count_ == 0 &&
+             last_ready_count_ > 0 && run_.cutoff() == run_.deadline) {
       const std::size_t target_batch = std::min<std::size_t>(connections_.size() * 3 / 4, 32);
       if (active_streak_ < 2) {
         ++active_streak_;
@@ -459,7 +445,6 @@ void Worker::run() {
     int n = poll.wait(poll_delay);
     if (n < 0 && errno != EINTR) throw std::runtime_error("worker socket poll failed");
     if (n <= 0) {
-#ifdef __APPLE__
       if (busy_polling) {
         if (multi_threaded_) {
           const auto rem =
@@ -468,7 +453,9 @@ void Worker::run() {
         } else {
           cpuRelax();
         }
-      } else {
+      }
+#ifdef __APPLE__
+      else {
         last_ready_count_ = 0;
       }
 #endif
@@ -476,8 +463,8 @@ void Worker::run() {
     }
     now = Clock::now();
     have_now = true;
-#ifdef __APPLE__
     idle_since_ = Time::min();
+#ifdef __APPLE__
     last_ready_count_ = poll.readyIndices().size();
 #endif
     for (std::size_t idx : poll.readyIndices()) {
@@ -486,7 +473,7 @@ void Worker::run() {
       auto& conn = *connections_[idx];
       const int prev_fd = conn.fd();
       const short prev_ev = conn.events();
-      conn.onEvents(events, now, stats_);
+      conn.onEvents(events, now, stats_, frame_heads_[0]);
       if (conn.fd() != prev_fd || conn.events() != prev_ev) {
         poll.set(idx, conn.fd(), conn.events());
         need_full_scan_ = true;

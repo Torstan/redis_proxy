@@ -372,7 +372,7 @@ ChannelDispatchReply(c, directMode) ==
                    !.outQ = Append(@, [tok |-> tok, partial |-> FALSE]),
                    !.outBytes = @ + 1, !.outSig = TRUE]]
 
-\* Idle read_timeout_ms model (Bug 1 in src/backend_channel.cpp:160):
+\* Idle read_timeout_ms model (historical Bug 1 regression, fixed in e0b1832):
 \* Channel sits idle long enough for readerLoop's read_timeout_ms to nearly expire.
 ChannelIdleAge(c) ==
   /\ chan[c].state = "Ready" /\ chan[c].wQ = <<>> /\ chan[c].pQ = <<>>
@@ -389,7 +389,7 @@ ChannelIdleReadTimeout(c) ==
        /\ chan' = [chan EXCEPT ![c].idleAged = FALSE]
        /\ UNCHANGED <<sess, directWriteViol, spuriousTimeout>>
      ELSE
-       \* Current prod (src/backend_channel.cpp:160): stale read_timeout_ms fires
+       \* Historical Bug 1 (fixed in e0b1832): stale read_timeout_ms fires
        \* failConnection(), killing healthy idle channel or aborting a fresh request!
        /\ chan' = [chan EXCEPT ![c] = [@ EXCEPT
             !.state = "Closing", !.wSig = TRUE, !.wQ = <<>>, !.pQ = <<>>,

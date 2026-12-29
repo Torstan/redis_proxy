@@ -38,10 +38,10 @@
 | 模块 | 职责与状态归属 |
 | --- | --- |
 | [启动与配置](src/main.cpp) · [Config](src/config.cpp) | 启动时按参数出现的顺序应用配置文件和命令行选项，全部应用后统一校验并创建服务。配置项与默认值见 [config.h](include/redis_proxy/config.h)。 |
-| [ProxyServer](src/proxy_server.cpp) | 持有监听 fd、命令规则表和 Worker 集合。主线程的接入协程接受连接，按连接轮询分配 Worker。 |
+| [ProxyServer](src/proxy_server.cpp) | 持有监听 fd、命令规则表和 Worker 集合。主线程直接运行非阻塞 `poll`/`accept` 循环接受连接，按连接轮询分配 Worker。[D014](DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化) |
 | [Worker](src/worker.cpp) | 每个 Worker 拥有一个线程、libco 事件循环、会话集合、一个 BlockPool 和一个 BackendPool。接入线程把 fd 放入受锁保护的队列，通过 FdNotifier 唤醒 Worker，由 Worker 创建会话并回收已结束的会话。macOS 多 Worker 高并发小批场景下，事件循环末尾运行自适应滞回批合并以减少 `kevent` IPI 唤醒与后端单条写。[批合并 D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦) |
 | [ClientSession](src/client_session.cpp) | 每个客户端连接有一对读写协程。读协程用 [RespParser](src/resp_parser.cpp) 以 O(1) 内存扫描命令帧，经 [CommandRules](src/command_rules.cpp) 定长 ASCII 哈希表校验，将连续合法帧作为一批提交。会话持有输入缓冲区、待写回复队列、当前通道和待回包数；当无后续在途回复且输出空闲时，回包可经非阻塞直写快路径直接回写，否则或部分写时交由写协程按序续写。[直写快路径 D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦) |
-| [BackendPool](src/backend_pool.cpp) · [BackendChannel](src/backend_channel.cpp) | 每个池管理本 Worker 通往同一 Redis 的 1–4 条通道。首次提交或此前待回包数归零时，选取健康通道中未完成命令数最少的通道。每条通道独占一个后端套接字，用发送队列和待回复队列将 Redis 的有序回复交给各会话；空闲连接跨过 `read_timeout_ms` 保持存活，在途回复读超时按提交或最近读进展计时并对后端回复帧大小设限。 |
+| [BackendPool](src/backend_pool.cpp) · [BackendChannel](src/backend_channel.cpp) | 每个池管理本 Worker 通往同一 Redis 的 1–4 条通道。首次提交或此前待回包数归零时，选取健康通道中未完成命令数最少的通道。每条通道独占一个后端套接字，用 [RespParser](src/resp_parser.cpp) 以单一 O(1) 内存迭代扫描回复帧，经发送队列和待回复队列将 Redis 的有序回复交给各会话；空闲连接跨过 `read_timeout_ms` 保持存活，在途回复读超时按提交或最近读进展计时并对后端回复帧大小设限。[D014](DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化) |
 | [形式化验证层](formal/README.md) | 零生产代码入侵的轻量 TLA+ 模型，在有限配置下穷举检验 `ClientSession` / `BackendChannel` / `BackendPool` / `CoroutineSignal` 的 8 条安全性不变式与 2 条活性属性。[轻量 TLA+ D013](DECISIONS.md#d013-仅在协程状态机层保留轻量-tla-形式化验证) |
 
 ### 顺序与失败边界
@@ -58,7 +58,7 @@
 
 全部客户端连接在计时前建立。工作线程只向空闲连接提交新批次，默认一条命令，显式配置 `--pipeline-len` 可提高批量上限。收到本批最后一条完整回复后，这条连接重新可用，所属线程可立即领取下一批额度。[批次复用决策 D006](DECISIONS.md#d006-显式设置流水线长度与空闲连接复用)
 
-macOS 压测线程用 `kevent64`（零超时走 `KEVENT_FLAG_IMMEDIATE` 避免 XNU 13.4 µs 上下文切换）持续监听本线程的客户端套接字，直接持有 RAII fd 而不链接 `libco` syscall hook，连接建立或发送受阻时才关注可写事件；默认在多线程高并发全在途且连续小批时启用受 `wake_at` 裁剪的自适应滞回合并窗口，可通过 `--no-coalesce` 关闭并通过 `--busy-poll-us` 启用混合忙轮询。其他平台用 libco 的 `co_poll` 等待就绪。直方图原生以 `ns` 入桶（`0..255 ns` 精确 1 ns，稀疏重置/合并），每秒与 `summary` 输出 `avg_ns p50_ns p99_ns p999_ns p9999_ns max_ns`。存在空闲连接时，等待时间同时受下一枚令牌到达时刻约束。主线程切换运行阶段时通过 macOS 的 kqueue 用户事件或其他平台的控制通知管道唤醒工作线程。[事件监听 D007](DECISIONS.md#d007-macos-压测线程持续监听套接字) · [共享限速 D009](DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度) · [批合并与去 hook D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦)
+macOS 压测线程用 `kevent64`（零超时走 `KEVENT_FLAG_IMMEDIATE` 避免 XNU 13.4 µs 上下文切换）持续监听本线程的客户端套接字，其他平台用 POSIX `poll` 直接等待就绪；全平台直接持有 RAII fd 而不链接 `libco` 与 `redis_proxy_core`，连接建立或发送受阻时才关注可写事件。macOS 多线程高并发全在途且连续小批时默认启用受 `wake_at` 裁剪的自适应滞回合并窗口，可通过 `--no-coalesce` 关闭；`--busy-poll-us` 在全平台启用活跃后混合忙轮询。直方图原生以 `ns` 入桶（`0..255 ns` 精确 1 ns，稀疏重置/合并），每秒与 `summary` 输出 `avg_ns p50_ns p99_ns p999_ns p9999_ns max_ns`。存在空闲连接时，等待时间同时受下一枚令牌到达时刻约束。主线程切换运行阶段时通过 macOS 的 kqueue 用户事件或其他平台的控制通知管道唤醒工作线程。[事件监听 D007](DECISIONS.md#d007-macos-压测线程持续监听套接字) · [共享限速 D009](DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度) · [批合并与去 hook D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦) · [全平台解耦 D014](DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化)
 
 ### 已知限制与待决项
 
@@ -71,7 +71,7 @@ macOS 压测线程用 `kevent64`（零超时走 `KEVENT_FLAG_IMMEDIATE` 避免 X
 ## 代码边界与命令策略
 
 - 代理实现放在 `src/`，对应头文件放在 `include/redis_proxy/`。保持 `redis_proxy` 命名空间、头文件引用风格和已有类边界。[Buffer](src/buffer.cpp) 管理块池与切片（`BufferChain` 内联 2 个切片并在单热块清空时原地复用），[CoSocket](src/co_socket.cpp) 封装套接字 I/O（经 `libco` 持久 `FdWatcher` 等待读写，单切片直走经 `dlsym(RTLD_NEXT)` 绕过 hook 的原始 `read`/`write`，跨部分写强制总写超时），[CoroutineSignal](src/coroutine_signal.cpp) 协调同一 Worker 的协程。[性能优化决策 D010](DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化) · [D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦)
-- `thirdparty/cpp_util/conn_util` 提供通用的 Endpoint、套接字工具和 FdNotifier，`thirdparty/cpp_util/redis` 提供 RESP 编解码，`thirdparty/libco` 提供协程运行时。将命令、会话和路由策略留在代理层。除用户明确要求，保留子模块内容和版本。依赖及可选 jemalloc 的接入见 [CMakeLists.txt](CMakeLists.txt)。
+- `thirdparty/cpp_util/conn_util` 提供通用的 Endpoint、套接字工具和 FdNotifier，`thirdparty/cpp_util/redis` 提供 RESP 编码，`thirdparty/libco` 提供 Worker 协程运行时。将命令、会话和路由策略留在代理层。除用户明确要求，保留子模块内容和版本。依赖及可选 jemalloc 的接入见 [CMakeLists.txt](CMakeLists.txt)。
 - 命令采用显式白名单，未知命令默认拒绝。新增允许命令只在 [CommandRules::Default()](src/command_rules.cpp) 登记参数数量范围（含命令名），并补充 [命令规则测试](tests/command_rules_test.cpp)。命令选项及数据语义由 Redis 校验。危险、阻塞、事务、Pub/Sub、脚本、认证、管理、模块、集群与复制命令默认拒绝。
 
 ## 工作约定

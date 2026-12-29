@@ -25,7 +25,7 @@ class Connection {
   size_t capacity() const;
   Time nextCheck(bool allow_connect) const;
   void tick(Time now, bool allow_connect, Timeline& stats);
-  void onEvents(short revents, Time now, Timeline& stats);
+  void onEvents(short revents, Time now, Timeline& stats, std::string& partial_scratch);
   size_t send(size_t permits, Time now, std::mt19937_64& rng, Timeline& stats,
               std::vector<std::string>& frame_heads);
 
@@ -58,7 +58,7 @@ class Connection {
   void pushStarts(Time at, size_t count);
   bool expired(Time now) const;
   void close(Time now, Timeline& stats);
-  void finishPartial(Time now, Timeline& stats);
+  void finishPartial(Time now, Timeline& stats, std::string& partial_scratch);
   void readReplies(short revents, Time now, Timeline& stats);
   bool parseReplies(std::string_view bytes, Time now, Timeline& stats);
 };

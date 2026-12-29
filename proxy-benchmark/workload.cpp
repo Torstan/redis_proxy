@@ -351,7 +351,9 @@ void usage(std::ostream& out) {
          "Each __rand__int__ (or __rand__int:COUNT__ / __rand__int:START:COUNT__) and "
          "__rand_str__\n"
          "(or __rand_str:LEN__) is replaced independently per request. Any non-error RESP2 reply "
-         "succeeds.\n";
+         "succeeds.\n"
+         "--no-coalesce disables macOS adaptive nanosleep coalescing; --busy-poll-us N busy-polls\n"
+         "for N microseconds after activity across platforms.\n";
 }
 
 std::string_view Workload::frame(std::size_t seed, std::string& scratch) const {

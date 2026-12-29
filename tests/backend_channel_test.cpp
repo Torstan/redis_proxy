@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "redis/resp.h"
 #include "runtime_test.h"
 
 class FakeSink : public redis_proxy::ReplySink {

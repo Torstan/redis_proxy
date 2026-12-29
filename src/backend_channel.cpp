@@ -202,8 +202,7 @@ void BackendChannel::readerLoop() {
     wait_before_read = !filled;
     while (isHealthy() && redis_in_.readableBytes() > 0) {
       BufferChain reply;
-      std::size_t consumed = 0;
-      auto ps = reply_parser_.nextReplyFrame(redis_in_, &reply, &consumed);
+      auto ps = reply_parser_.nextReplyFrame(redis_in_, &reply);
       if (ps == ParseStatus::kNeedMore) break;
       if (ps != ParseStatus::kOk) {
         failConnection(Status::ProtocolError("bad redis reply"));

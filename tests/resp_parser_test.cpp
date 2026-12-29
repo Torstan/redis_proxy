@@ -95,8 +95,7 @@ int main() {
   for (int i = 0; i < 1500; ++i) nested_reply += "$1\r\nx\r\n";
   nested.append(nested_reply);
   redis_proxy::BufferChain reply;
-  std::size_t reply_size = 0;
-  RP_REQUIRE(parser.nextReplyFrame(nested, &reply, &reply_size) == redis_proxy::ParseStatus::kOk);
+  RP_REQUIRE(parser.nextReplyFrame(nested, &reply) == redis_proxy::ParseStatus::kOk);
   RequireEqual(reply.toStringForTest(), nested_reply);
 
   redis_proxy::RespParser fragmented_parser;
@@ -120,8 +119,7 @@ int main() {
   parser.setLimits(1024, 100, 2);
   limited.clear();
   limited.append("*1\r\n*1\r\n*0\r\n");
-  RP_REQUIRE(parser.nextReplyFrame(limited, &reply, &reply_size) ==
-             redis_proxy::ParseStatus::kError);
+  RP_REQUIRE(parser.nextReplyFrame(limited, &reply) == redis_proxy::ParseStatus::kError);
 
   // Large command and reply arrays must parse cleanly and release temporary state.
   {
@@ -141,15 +139,14 @@ int main() {
     big_array.consume(info.consumed);
     RP_REQUIRE(big_array.readableBytes() == 0);
 
-    // Large array reply exercises reply unpack scratch_ growth and shrinkScratch().
+    // Large array reply exercises O(1)-memory iterative array reply scanning.
     std::string big_reply = "*6000\r\n";
     for (int i = 0; i < 6000; ++i) big_reply += "$1\r\nv\r\n";
     big_array.append(big_reply);
     redis_proxy::BufferChain big_reply_out;
-    std::size_t big_reply_consumed = 0;
-    RP_REQUIRE(shrinking_parser.nextReplyFrame(big_array, &big_reply_out, &big_reply_consumed) ==
+    RP_REQUIRE(shrinking_parser.nextReplyFrame(big_array, &big_reply_out) ==
                redis_proxy::ParseStatus::kOk);
-    RP_REQUIRE(big_reply_consumed == big_reply.size());
+    RP_REQUIRE(big_reply_out.size() == big_reply.size());
     RP_REQUIRE(big_array.readableBytes() == 0);
 
     // Incremental multi-block bulk frame must parse cleanly across chunks.
@@ -169,35 +166,47 @@ int main() {
     }
   }
 
-  // Fast-path scalar replies and peekFrameView edge cases match RESP2 limits.
+  // Unified reply scanner and peekFrameView edge cases match RESP2 limits.
   {
     redis_proxy::RespParser fast_parser;
-    fast_parser.setLimits(8, 4, 2, 16);
+    fast_parser.setLimits(8, 4, 2, 32);
     redis_proxy::IoBuffer buf(&pool);
     redis_proxy::BufferChain out;
-    std::size_t consumed = 0;
 
-    buf.append("+OK\r\n-ERR x\r\n:42\r\n$-1\r\n$3\r\nabc\r\n");
-    for (const char* expected : {"+OK\r\n", "-ERR x\r\n", ":42\r\n", "$-1\r\n", "$3\r\nabc\r\n"}) {
-      RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) == redis_proxy::ParseStatus::kOk);
+    buf.append(
+        "+OK\r\n+\r\n-ERR x\r\n:42\r\n:9223372036854775807\r\n:-9223372036854775808\r\n"
+        "$-1\r\n$0\r\n\r\n$3\r\nabc\r\n*-1\r\n*0\r\n*2\r\n*1\r\n:1\r\n*0\r\n");
+    for (const char* expected :
+         {"+OK\r\n", "+\r\n", "-ERR x\r\n", ":42\r\n", ":9223372036854775807\r\n",
+          ":-9223372036854775808\r\n", "$-1\r\n", "$0\r\n\r\n", "$3\r\nabc\r\n", "*-1\r\n",
+          "*0\r\n", "*2\r\n*1\r\n:1\r\n*0\r\n"}) {
+      RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out) == redis_proxy::ParseStatus::kOk);
       RequireEqual(out.toStringForTest(), expected);
     }
-    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) ==
-               redis_proxy::ParseStatus::kNeedMore);
+    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out) == redis_proxy::ParseStatus::kNeedMore);
 
-    // Bulk reply exceeding max_bulk_bytes or bad trailer must error.
-    buf.append("$9\r\n123456789\r\n");
-    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) ==
-               redis_proxy::ParseStatus::kError);
-    buf.clear();
-    buf.append("$2\r\nabXX");
-    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) ==
-               redis_proxy::ParseStatus::kError);
-    buf.clear();
-    buf.append(":12a\r\n");
-    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out, &consumed) ==
-               redis_proxy::ParseStatus::kError);
-    buf.clear();
+    // Invalid replies: oversized bulk, bad trailer, bad integer, overflow, negative length,
+    // excess array elements, depth overflow, and oversized frame.
+    for (const char* bad_reply :
+         {"$9\r\n123456789\r\n", "$2\r\nabXX", ":12a\r\n", ":+1\r\n", ":9223372036854775808\r\n",
+          ":-9223372036854775809\r\n", "$-2\r\n", "*-2\r\n", "*5\r\n:1\r\n:2\r\n:3\r\n:4\r\n:5\r\n",
+          "*1\r\n*1\r\n*-1\r\n", "+01234567890123456789012345678901\r\n"}) {
+      buf.append(bad_reply);
+      RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out) == redis_proxy::ParseStatus::kError);
+      buf.clear();
+    }
+
+    // max_depth == 0 rejects arrays (including *0 / *-1) while still accepting scalar replies.
+    fast_parser.setLimits(8, 4, 0, 32);
+    buf.append("+OK\r\n");
+    RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out) == redis_proxy::ParseStatus::kOk);
+    RequireEqual(out.toStringForTest(), "+OK\r\n");
+    for (const char* depth0_bad : {"*0\r\n", "*-1\r\n", "*1\r\n:1\r\n"}) {
+      buf.append(depth0_bad);
+      RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out) == redis_proxy::ParseStatus::kError);
+      buf.clear();
+    }
+    fast_parser.setLimits(8, 4, 2, 16);
 
     // Invalid command frames (non-bulk element, empty array, null bulk, exceeding limits).
     redis_proxy::RespFrameView view;

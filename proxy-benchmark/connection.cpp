@@ -224,11 +224,10 @@ size_t Connection::send(size_t permits, Time now, std::mt19937_64& rng, Timeline
   return started;
 }
 
-void Connection::finishPartial(Time now, Timeline& stats) {
+void Connection::finishPartial(Time now, Timeline& stats, std::string& partial_scratch) {
   write_blocked_ = false;
   if (!partial_offset_) return;
-  std::string head;
-  const std::string_view frame = workload_.frame(partial_seed_, head);
+  const std::string_view frame = workload_.frame(partial_seed_, partial_scratch);
   const size_t len = std::min(frame.size() - partial_offset_, kIoBudget);
   const ssize_t n = ::write(fd(), frame.data() + partial_offset_, len);
   if (n > 0) {
@@ -298,7 +297,7 @@ void Connection::readReplies(short revents, Time now, Timeline& stats) {
   }
 }
 
-void Connection::onEvents(short revents, Time now, Timeline& stats) {
+void Connection::onEvents(short revents, Time now, Timeline& stats, std::string& partial_scratch) {
   if (!revents || fd() < 0) return;
   if (hasEvent(revents, POLLNVAL) || expired(now)) {
     close(now, stats);
@@ -320,7 +319,7 @@ void Connection::onEvents(short revents, Time now, Timeline& stats) {
     if (expired(before_write))
       close(before_write, stats);
     else
-      finishPartial(before_write, stats);
+      finishPartial(before_write, stats, partial_scratch);
   }
 }
 

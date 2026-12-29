@@ -66,8 +66,7 @@ void ClientSession::readerLoop() {
       ps = parser_.peekFrameView(client_in_, consumed, &info);
       if (ps == ParseStatus::kNeedMore) break;
       if (ps != ParseStatus::kOk) {
-        error =
-            ps == ParseStatus::kNoMemory ? "ERR proxy out of memory" : "ERR proxy protocol error";
+        error = "ERR proxy protocol error";
         break;
       }
       Status valid = rules_->validate(info.command_name, info.argc);

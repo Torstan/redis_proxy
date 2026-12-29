@@ -17,7 +17,7 @@ using FdNotifier = conn_util::FdNotifier;
 
 class Worker {
  public:
-  Worker(int id, const Config& config, CommandRules* rules);
+  Worker(const Config& config, CommandRules* rules);
   ~Worker();
 
   void start();
@@ -25,7 +25,6 @@ class Worker {
   bool valid() const;
 
  private:
-  int id_;
   Config config_;
   CommandRules* rules_;
   std::thread thread_;

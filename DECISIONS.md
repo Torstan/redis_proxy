@@ -206,3 +206,35 @@
 **边界与复核条件**
 - TLA+ 在有限会话/通道/命令数配置下穷举，不覆盖 OS 内核 TCP 语义、`libco` 汇编切换或非状态机模块。
 - 当修改 `ClientSession` / `BackendChannel` / `BackendPool` / `CoroutineSignal` 的挂起点、队列或超时策略时，同步更新模型并运行 `make verify-formal` 与 `make verify-formal-mutate`。回滚仅需删除 `formal/` 与 `Makefile` 中两个可选目标，对生产构建零影响。
+
+---
+
+## D014 压测端全平台去 libco 解耦、纳秒指标与代理核心单轨化简化
+
+- **状态**：已采纳（2026-12-29）。补充记录 `418a463` 引入的压测器破坏性输出变更与 macOS 轮询选项，并采纳随后代码审查提出的全仓结构简化与跨平台契约对齐方案。
+- **范围**：[`proxy-benchmark/`](proxy-benchmark/)、[`include/redis_proxy/resp_parser.h`](include/redis_proxy/resp_parser.h)、[`src/resp_parser.cpp`](src/resp_parser.cpp)、[`src/client_session.cpp`](src/client_session.cpp)、[`src/backend_channel.cpp`](src/backend_channel.cpp)、[`src/proxy_server.cpp`](src/proxy_server.cpp)、[`include/redis_proxy/worker.h`](include/redis_proxy/worker.h)、[`src/worker.cpp`](src/worker.cpp)、[`src/co_socket.cpp`](src/co_socket.cpp)。
+
+**背景**
+1. 提交 `418a463` 将 `proxy-benchmark` 每秒与 `summary` 输出从毫秒升级为原生纳秒直方图（`avg_ns` / `p50_ns` / `p99_ns` / `p999_ns` / `p9999_ns` / `max_ns`），macOS 改用 `kevent64(KEVENT_FLAG_IMMEDIATE)`，并开放 `--no-coalesce` 与 `--busy-poll-us`；但 `--busy-poll-us` 仅在 `#ifdef __APPLE__` 实现（非 Apple 平台静默失效），且 QoS 提升耦合到 `--no-coalesce`。
+2. D011 将 `proxy-benchmark/connection.cpp` 改为原生 RAII fd 后，非 Apple 平台仍仅为了调用一次 `co::co_poll` 而链接整个 `redis_proxy_core`（连带 `libco` syscall hook）并在每线程包裹单条协程。
+3. `9e01479` 将请求解析收敛为 O(1) `ScanCommandFrame` 后，`RespParser::nextReplyFrame` 仍保留标量快路径 + `redis::UnpackOne`/`scratch_` 堆倍增双轨路径，残留不可达的 `kNoMemory` 分支、忽略的 `consumed` 出参与 `redis::detail::` 私有命名空间依赖；同时 `ProxyServer` 主线程仅为单一 `acceptLoop` 启动了 `libco` 协程与事件循环。
+
+**决定**
+1. **`proxy-benchmark` 纳秒指标与全平台去 `libco` 解耦**：保留 `418a463` 的原生纳秒直方图与 macOS `kevent64(KEVENT_FLAG_IMMEDIATE)`；非 Apple 平台改用 POSIX `::poll` 直接运行在工作线程上，统一全平台 CMake 链接依赖（不再链接 `redis_proxy_core` / `libco`）；将 `--busy-poll-us` 实现为跨平台能力（活跃后忙轮询 `N` µs，零延迟轮询就绪事件），macOS 线程统一设置 `QOS_CLASS_USER_INTERACTIVE` 避免 `--no-coalesce` 混淆调度优先级，并复用 `Worker::frame_heads_` 消除 `Connection::finishPartial` 对大帧的重复堆分配。
+2. **`RespParser` 单轨 O(1) 迭代回复扫描**：合并 `FastScanScalarReply` 与 `UnpackOne`/`scratch_` 为单一 O(1) 内存迭代式 `ScanReplyFrame`（固定深度栈数组、短头 32B 内联换行扫描与内联 `ParseSignedInt64` 摆脱 `redis::detail::` 依赖），移除 `ParseStatus::kNoMemory`、`scratch_`、`ClientSession` 不可达分支及 `nextReplyFrame` 冗余 `consumed` 出参。
+3. **`ProxyServer` 接入线程去单协程壳与杂项清理**：`ProxyServer::run()` 直接运行基于 `::poll` 的 `acceptLoop()`；清理遗留未使用的 `<poll.h>`、`Worker::id_` 与 `ProxySessionChannel.tla` 过时注释。
+
+**取舍、回滚与复核触发条件**
+- `proxy-benchmark` 输出列从毫秒切换为纳秒属于不兼容变更，外部解析脚本需同步适配。
+- 非 Apple 平台压测器使用 POSIX `::poll` 以换取零额外依赖与单路径维护；若未来在 Linux 宿主机需压测数千以上并发连接，再按实测剖析按需引入轻量原生 `epoll`，不再回耦 `libco`。
+- `RespParser` 单轨扫描只校验帧边界与限额（不构建 AST），若未来代理需要解析并改写回复内容，再按需为具体命令引入轻量解析；各项改动局部可逆。
+
+**验证与实测对照**
+- **门禁与跨平台验证**：macOS 上 `make test`（24/24 CTest + `make lint`）、`make test-sanitizers`（ASan / UBSan / TSan 各 24/24）、`make verify-formal`（3 组配置 8 Safety + 2 Liveness）与 `make verify-formal-mutate`（4 组负例）全部通过；Linux Docker（GCC 14.2.0, `-Werror`）验证 `proxy-benchmark` 零 `libco` 符号依赖且 `benchmark_metrics_test` + `benchmark_cli_test`（含 `--no-coalesce --busy-poll-us 50`）全通过，Clang 19.1.7 编译 `redis_proxy_core`（含 `src/resp_parser.cpp`）零告警通过。
+- **同机严格交替性能对照**（Apple M5 Max, 18 核, macOS arm64, Release, `REDIS_PROXY_USE_JEMALLOC=ON`，双边均链接 `_je_malloc`，独占临时 `redis-server --io-threads 1`，每组先预热后 5 轮严格交替 A/B/B/A × 4 秒，共 60 次运行全部 `failed=0` 且 `Redis INFO commandstats` 实收增量与客户端成功数 100% 精确一致）：
+  - **代理 `HGETALL` 2,500 字段（5,000 元素，~115 KiB/回复，4w/2b + 2t, 20c, d1）**：QPS `8,416 [8,228–8,561]` → **`9,092 [8,434–9,525]`**（+8.0%），avg `2.33 → 2.15 ms`，代理 CPU `151.15 [147.44–155.02]` → **`90.65 [86.82–118.38] µs/op`**（-40.0%，零重叠），代理峰值 RSS `29.6` → **`21.5 MB`**（-27.4%）。
+  - **代理 `HGETALL` 200 字段（400 元素，4w/2b + 2t, 50c, d1）**：QPS `95,668` vs `95,465`（`no measurable difference`），代理 CPU `9.43 [9.39–9.59]` → **`8.11 [7.96–8.18] µs/op`**（-14.0%，零重叠），代理峰值 RSS `18.4` → **`16.4 MB`**。
+  - **代理 `GET` d1（4w/2b + 2t, 100c）**：QPS `213,860 [211,848–214,050]` vs `213,351 [213,173–216,423]`、代理 CPU `4.98` vs `4.96 µs/op`、压测 CPU `3.92` vs `3.93 µs/op`（吞吐/CPU 均 `no measurable difference`，`sample` 剖析确认 99%+ 活跃耗时位于 XNU 内核 `read`/`write`/`kevent`/`writev`）；代理峰值 RSS `20.5` → **`18.9 MB`**（-1.6 MB）。同配置直连 Redis `GET` d1 为 `279,252 [220,653–282,886]` vs `274,643 [151,092–283,263] GET/s`（前 4 轮含宿主机波动，后 6 轮稳定于 `274.6k–283.3k`、`bench_us/op 3.99` vs `4.01`，`no measurable difference`）。
+  - **代理 `GET` d64（4w/2b + 4t, 100c, 目标 3M QPS）**：BASE `2,999,992 [2,997,010–3,000,000]`（3/5 轮含 `34/306/11,960` 丢弃）vs CAND `3,000,000 [3,000,000–3,000,000]`（5/5 轮 0 丢弃），`proxy_us/op 0.60` vs `0.59`、`bench_us/op 0.55` vs `0.58`（`no measurable difference`），代理峰值 RSS `22.8` → **`21.1 MB`**。
+  - **低延迟开环 `GET`（`--no-coalesce --busy-poll-us 50`, 4w/2b + 2t, 20c, 10k QPS）**：avg `229.8` vs `223.1 µs`、p99 `350.2` vs `362.5 µs`（区间重叠，`no measurable difference`），代理峰值 RSS `14.7` → **`13.1 MB`**。
+- **独立复核**：独立只读审查者（[Independent Code Reviewer](conversation://edd8cc14-a75f-4f0d-8032-bbae13b98120)）核对了全部 20 个变更文件、`ScanReplyFrame`/`ParseSignedInt64` 边界、`ProxyServer` 去协程、`proxy-benchmark` 跨平台解耦与 `frame_heads_[0]` 复用以及 60 轮压测原始日志；生产与测试 C++ 零缺陷，检出的 D014 文档表述偏差（P2）与非 Apple `::poll` `EINTR` 循环/报告区间精度（P3）均已修正并复验。

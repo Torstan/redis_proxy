@@ -1,7 +1,5 @@
 #include "redis_proxy/worker.h"
 
-#include <poll.h>
-
 #include <algorithm>
 #include <ctime>
 #include <memory>
@@ -13,9 +11,8 @@
 
 namespace redis_proxy {
 
-Worker::Worker(int id, const Config& config, CommandRules* rules)
-    : id_(id),
-      config_(config),
+Worker::Worker(const Config& config, CommandRules* rules)
+    : config_(config),
       rules_(rules),
       pool_(32 * 1024),
       backend_pool_(config, &pool_,
@@ -81,7 +78,7 @@ void Worker::reapSessions() {
 #if defined(__APPLE__)
 int Worker::onLoopTick(void* arg) {
   auto* self = static_cast<Worker*>(arg);
-  co::ThreadWorker(self->id_).run_loop(false);
+  co::ThreadWorker(0).run_loop(false);
   self->maybeCoalesce();
   return 0;
 }
@@ -131,7 +128,7 @@ void Worker::run() {
       }
     }
   }));
-  co::ThreadWorker loop(id_);
+  co::ThreadWorker loop(0);
 #if defined(__APPLE__)
   loop.run_loop(false);
   co::co_eventloop(&Worker::onLoopTick, this);

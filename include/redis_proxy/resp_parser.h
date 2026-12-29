@@ -4,14 +4,12 @@
 #include <cstdint>
 #include <limits>
 #include <string_view>
-#include <vector>
 
-#include "redis/resp.h"
 #include "redis_proxy/buffer.h"
 
 namespace redis_proxy {
 
-enum class ParseStatus : std::uint8_t { kOk, kNeedMore, kError, kNoMemory };
+enum class ParseStatus : std::uint8_t { kOk, kNeedMore, kError };
 
 struct RespFrameView {
   std::size_t consumed = 0;
@@ -21,21 +19,22 @@ struct RespFrameView {
 
 class RespParser {
  public:
-  RespParser();
+  struct Limits {
+    std::size_t max_bulk_bytes = 1024 * 1024;
+    std::size_t max_array_elements = 1024;
+    std::size_t max_depth = 8;
+    std::size_t max_frame_bytes = std::numeric_limits<std::size_t>::max();
+  };
+
+  RespParser() = default;
 
   void setLimits(std::size_t max_bulk_bytes, std::size_t max_array_elements, std::size_t max_depth,
                  std::size_t max_frame_bytes = std::numeric_limits<std::size_t>::max());
-  ParseStatus peekFrameView(IoBuffer& input, std::size_t offset, RespFrameView* out);
-  ParseStatus nextReplyFrame(IoBuffer& input, BufferChain* out, std::size_t* consumed);
+  ParseStatus peekFrameView(IoBuffer& input, std::size_t offset, RespFrameView* out) const;
+  ParseStatus nextReplyFrame(IoBuffer& input, BufferChain* out) const;
 
  private:
-  redis::RespLimits limits_;
-  std::vector<redis::RespValue> scratch_;
-  std::size_t max_frame_bytes_ = std::numeric_limits<std::size_t>::max();
-
-  redis::RespResult unpack(std::string_view input);
-  void shrinkScratch();
-  ParseStatus convert(redis::RespStatus status) const;
+  Limits limits_;
 };
 
 }  // namespace redis_proxy

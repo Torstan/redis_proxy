@@ -247,7 +247,7 @@
           <div class="flow">
             <div class="box"><strong>CoSocket → IoBuffer</strong><span>readSome 把字节读入可写块。半帧留在缓冲区，后续读取继续补齐。</span></div>
             <div class="hop">readableView<b aria-hidden="true">→</b></div>
-            <div class="box"><strong>RespParser → UnpackOne</strong><span>单块提供连续视图，跨块时增量线性化并在清空后释放超大临时缓冲。常见扁平命令与标量回复走零 memset 快路径，大数组与嵌套回复回退 UnpackOne。</span></div>
+            <div class="box"><strong>RespParser</strong><span>单块提供连续视图，跨块时增量线性化并在清空后释放超大临时缓冲。请求与回复（含大数组与嵌套回复）均采用单一 O(1) 内存迭代扫描，无临时堆分配。</span></div>
             <div class="hop">slicePrefix<b aria-hidden="true">→</b></div>
             <div class="box"><strong>BufferChain → CoSocket</strong><span>从输入移走已消费前缀，内联最多 2 个引用计数切片减少堆分配。单切片直接 write，多切片用 writev 写出并处理部分写入。</span></div>
           </div>
@@ -255,9 +255,9 @@
         <figcaption><span class="fignum">图 5</span>请求侧提取命令名和参数数量，回复侧按完整 RESP 帧切分，两侧都使用原始帧字节转发。</figcaption>
       </figure>
       <div class="notes">
-        <div><h3>解析上限与调度</h3><p>两侧解析器均限制 bulk 长度、数组元素数和嵌套深度，大数组解析完成后收缩临时槽位。请求侧另有单帧大小限制，命令规则通过定长 ASCII 哈希表校验。每轮解析预算用尽且已有剩余字节时，会话让出调度，再继续处理缓冲区。</p></div>
+        <div><h3>解析上限与调度</h3><p>两侧解析器均限制 bulk 长度、数组元素数、嵌套深度与单帧大小，全程零临时堆分配。命令规则通过定长 ASCII 哈希表校验。每轮解析预算用尽且已有剩余字节时，会话让出调度，再继续处理缓冲区。</p></div>
         <div><h3>套接字等待与协程通知</h3><p>CoSocket 在非阻塞 I/O 需要等待时使用 libco 的持久 FdWatcher（避免每轮 poll 探测与滤器增删），单切片读写经 dlsym(RTLD_NEXT) 直调原始 read/write 绕过 hook，ARM64 下采用原生汇编切换上下文。CoroutineSignal 唤醒等输出、等前序回复或等写批次的协程。配置的超时作用于相应套接字等待。</p></div>
-        <div><h3>依赖边界</h3><p>cpp_util 的 conn_util 提供端点、套接字工具与 FdNotifier，redis 库提供 RESP 编解码。libco 调度协程。jemalloc 是构建时可选的内存分配器。</p></div>
+        <div><h3>依赖边界</h3><p>cpp_util 的 conn_util 提供端点、套接字工具与 FdNotifier，redis 库提供 RESP 编码。libco 调度 Worker 协程。jemalloc 是构建时可选的内存分配器。</p></div>
       </div>
       <div class="links"><a href="src/resp_parser.cpp">RESP 解析与限制</a><a href="src/buffer.cpp">块与切片</a><a href="src/co_socket.cpp">CoSocket</a><a href="src/coroutine_signal.cpp">CoroutineSignal</a><a href="tests/resp_parser_test.cpp">解析边界用例</a><a href="DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化">热路径优化 D010</a><a href="DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦">批合并与直写 D011</a><a href="CMakeLists.txt">构建依赖</a></div>
     </section>
@@ -267,12 +267,12 @@
       <figure><div class="stage"><div class="flow">
         <div class="box"><strong>共享原子令牌桶</strong><span>全部连接就绪后按全局 QPS 计时，桶容量为 5 ms 的目标请求量，向上取整。一次原子更新结算过期和本批领取的份额。</span></div>
         <div class="hop">按空闲容量领取<b aria-hidden="true">←</b></div>
-        <div class="box"><strong>I/O 工作线程</strong><span>macOS 用 kevent64（零超时走 KEVENT_FLAG_IMMEDIATE）持续监听本线程套接字且不链接 libco hook，支持 --no-coalesce 与 --busy-poll-us；其他平台用 libco 等待就绪。空闲连接按 --cmd 模板发包，回复端以 O(1) 内存流式解析并写入稀疏重置的原生纳秒直方图（输出 avg_ns / p50_ns / p99_ns / p999_ns / p9999_ns / max_ns）。</span></div>
+        <div class="box"><strong>I/O 工作线程</strong><span>macOS 用 kevent64（零超时走 KEVENT_FLAG_IMMEDIATE）持续监听本线程套接字，其他平台用 POSIX poll 直接等待就绪，全平台不链接 libco 与 redis_proxy_core，支持 --no-coalesce（macOS）与跨平台 --busy-poll-us。空闲连接按 --cmd 模板发包，回复端以 O(1) 内存流式解析并写入稀疏重置的原生纳秒直方图（输出 avg_ns / p50_ns / p99_ns / p999_ns / p9999_ns / max_ns）。</span></div>
         <div class="hop">RESP2<b aria-hidden="true">⇄</b></div>
         <div class="box"><strong>代理或 Redis</strong><span>直接执行 --cmd 所指定的 RESP2 命令（如 PING、GET、SET、HMSET、HGETALL）。任意非错误 RESP2 回复计成功，顶层 - 错误计入 reply_errors。</span></div>
       </div></div>
       <figcaption>主线程管理开始、停止和排空，结算未领取的额度，合并各线程的同秒计数和时延直方图。工作线程用套接字事件和下一枚令牌的到期时间安排收发。</figcaption></figure>
-      <div class="links"><a href="proxy-benchmark/main.cpp">运行阶段与输出</a><a href="proxy-benchmark/workload.cpp">命令模板与占位符</a><a href="proxy-benchmark/worker.cpp">工作线程与事件等待</a><a href="proxy-benchmark/connection.cpp">连接收发与流式解析</a><a href="proxy-benchmark/metrics.cpp">令牌桶与统计</a><a href="DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度">共享限速决策</a><a href="DECISIONS.md#d007-macos-压测线程持续监听套接字">事件监听决策</a><a href="DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦">批合并与去 hook D011</a><a href="DECISIONS.md#d012-压测客户端统一为---cmd-模板与单一流式回复解析">统一 --cmd D012</a><a href="README.md#固定-qps-压测">命令行契约</a></div>
+      <div class="links"><a href="proxy-benchmark/main.cpp">运行阶段与输出</a><a href="proxy-benchmark/workload.cpp">命令模板与占位符</a><a href="proxy-benchmark/worker.cpp">工作线程与事件等待</a><a href="proxy-benchmark/connection.cpp">连接收发与流式解析</a><a href="proxy-benchmark/metrics.cpp">令牌桶与统计</a><a href="DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度">共享限速决策</a><a href="DECISIONS.md#d007-macos-压测线程持续监听套接字">事件监听决策</a><a href="DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦">批合并与去 hook D011</a><a href="DECISIONS.md#d012-压测客户端统一为---cmd-模板与单一流式回复解析">统一 --cmd D012</a><a href="DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化">全平台解耦与单轨简化 D014</a><a href="README.md#固定-qps-压测">命令行契约</a></div>
     </section>
     <footer><div class="links"><a href="AGENTS.md">仓库开发约定</a><a href="README.md">运行、配置与验证契约</a><a href="tests/integration_proxy_test.cpp">真实 Redis 集成用例</a><a href="#overview">返回总图 ↑</a></div></footer>
   </main>

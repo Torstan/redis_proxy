@@ -8,9 +8,7 @@
 #include <iostream>
 #include <utility>
 
-#include "co_routine.h"
 #include "conn_util/socket_utils.h"
-#include "thread_worker.h"
 
 namespace redis_proxy {
 
@@ -25,7 +23,7 @@ int ProxyServer::run() {
     return 1;
   }
   for (int i = 0; i < config_.workers; ++i) {
-    auto worker = std::make_unique<Worker>(i, config_, &rules_);
+    auto worker = std::make_unique<Worker>(config_, &rules_);
     if (!worker->valid()) {
       std::cerr << "failed to initialize worker notifier\n";
       ::close(listen_fd_);
@@ -37,10 +35,7 @@ int ProxyServer::run() {
   for (auto& worker : workers_) {
     worker->start();
   }
-  co::Coroutine* acceptor = co::co_create([this]() { acceptLoop(); });
-  co::co_resume(acceptor);
-  co::ThreadWorker loop(-1);
-  loop.run_loop();
+  acceptLoop();
   return 0;
 }
 
@@ -52,10 +47,10 @@ void ProxyServer::acceptLoop() {
     int fd = ::accept(listen_fd_, reinterpret_cast<sockaddr*>(&addr), &len);
     if (fd < 0) {
       if (errno == EMFILE || errno == ENFILE) {
-        co::co_poll(nullptr, 0, 50);
+        ::poll(nullptr, 0, 50);
       } else if (errno != EINTR) {
         pollfd pfd{listen_fd_, POLLIN | POLLERR | POLLHUP, 0};
-        co::co_poll(&pfd, 1, 1000);
+        ::poll(&pfd, 1, 1000);
       }
       continue;
     }
