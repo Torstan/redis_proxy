@@ -9,6 +9,7 @@
 #include <utility>
 
 #ifdef __APPLE__
+#include <pthread/qos.h>
 #include <sys/event.h>
 #include <unistd.h>
 
@@ -34,6 +35,25 @@ std::mt19937_64 makeWorkerRng(bool has_placeholders, std::size_t index) {
 }
 
 #ifdef __APPLE__
+inline void cpuRelax() noexcept {
+#if defined(__aarch64__)
+  __asm__ __volatile__("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__)
+  __asm__ __volatile__("pause" ::: "memory");
+#endif
+}
+
+inline void paceSpinNs(std::uint64_t pause_ns) noexcept {
+  const std::uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + pause_ns;
+  while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until) {
+#if defined(__aarch64__)
+    __asm__ __volatile__("isb" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__)
+    __asm__ __volatile__("pause" ::: "memory");
+#endif
+  }
+}
+
 bool hasPollFlag(short flags, int mask) {
   return (static_cast<unsigned>(flags) & static_cast<unsigned>(mask)) != 0;
 }
@@ -67,9 +87,13 @@ class Worker::WorkerPoll {
   // Only the control thread calls this, once per stage transition.
   void wake() {
 #ifdef __APPLE__
-    struct kevent event{};
-    EV_SET(&event, 0, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_TRIGGER, 0, nullptr);
-    while (::kevent(queue_, &event, 1, nullptr, 0, nullptr) < 0 && errno == EINTR) {
+    struct kevent64_s event{};
+    event.ident = 0;
+    event.filter = EVFILT_USER;
+    event.flags = EV_ADD | EV_CLEAR;
+    event.fflags = NOTE_TRIGGER;
+    while (::kevent64(queue_, &event, 1, nullptr, 0, KEVENT_FLAG_IMMEDIATE, nullptr) < 0 &&
+           errno == EINTR) {
     }
 #else
     control_.notify();
@@ -80,11 +104,12 @@ class Worker::WorkerPoll {
     auto& slot = fds_[index];
     if (fd == slot.fd && events == slot.events) return;
 #ifdef __APPLE__
-    void* udata = &slot;
+    const auto udata = static_cast<std::uint64_t>(index);
     if (fd != slot.fd && slot.fd >= 0 && !changes_.empty()) {
-      changes_.erase(std::remove_if(changes_.begin(), changes_.end(),
-                                    [udata](const struct kevent& k) { return k.udata == udata; }),
-                     changes_.end());
+      changes_.erase(
+          std::remove_if(changes_.begin(), changes_.end(),
+                         [udata](const struct kevent64_s& k) { return k.udata == udata; }),
+          changes_.end());
     }
     if (fd >= 0) {
       const bool fresh = fd != slot.fd;
@@ -106,22 +131,28 @@ class Worker::WorkerPoll {
     ready_indices_.clear();
     delay = std::max(delay, Clock::duration::zero());
 #ifdef __APPLE__
-    // This thread runs only the socket worker. Changes are idempotent on EINTR.
-    const auto ns = std::chrono::ceil<std::chrono::nanoseconds>(delay).count();
-    const timespec timeout{static_cast<time_t>(ns / 1000000000),
-                           static_cast<long>(ns % 1000000000)};
+    // On macOS XNU, kevent() with a zero timespec triggers an involuntary context
+    // switch (~13.4 us). kevent64(..., KEVENT_FLAG_IMMEDIATE, nullptr) polls in ~140 ns.
+    const bool immediate = (delay == Clock::duration::zero());
+    timespec timeout{};
+    if (!immediate) {
+      const auto ns = std::chrono::ceil<std::chrono::nanoseconds>(delay).count();
+      timeout = {static_cast<time_t>(ns / 1000000000), static_cast<long>(ns % 1000000000)};
+    }
     int n;
     do {
-      n = ::kevent(queue_, changes_.data(), static_cast<int>(changes_.size()), ready_.data(),
-                   static_cast<int>(ready_.size()), &timeout);
+      n = ::kevent64(queue_, changes_.empty() ? nullptr : changes_.data(),
+                     static_cast<int>(changes_.size()), ready_.data(),
+                     static_cast<int>(ready_.size()), immediate ? KEVENT_FLAG_IMMEDIATE : 0U,
+                     immediate ? nullptr : &timeout);
     } while (n < 0 && errno == EINTR);
     if (n >= 0) changes_.clear();
     for (int i = 0; i < n; ++i) {
       const auto& event = ready_[i];
       if ((static_cast<unsigned>(event.flags) & static_cast<unsigned>(EV_ERROR)) != 0)
-        throw std::system_error(static_cast<int>(event.data), std::generic_category(), "kevent");
+        throw std::system_error(static_cast<int>(event.data), std::generic_category(), "kevent64");
       if (event.filter == EVFILT_USER) continue;
-      const auto idx = static_cast<std::size_t>(static_cast<pollfd*>(event.udata) - fds_.data());
+      const auto idx = static_cast<std::size_t>(event.udata);
       auto& slot = fds_[idx];
       const bool first = slot.revents == 0;
       if (event.filter == EVFILT_READ) addPollFlag(slot.revents, POLLIN);
@@ -153,12 +184,15 @@ class Worker::WorkerPoll {
   std::vector<pollfd> fds_;
   std::vector<std::size_t> ready_indices_;
 #ifdef __APPLE__
-  std::vector<struct kevent> changes_, ready_;
+  std::vector<struct kevent64_s> changes_, ready_;
   int queue_;
 
-  void change(int fd, short filter, unsigned short flags, void* udata) {
-    struct kevent event{};
-    EV_SET(&event, fd, filter, flags, 0, 0, udata);
+  void change(int fd, std::int16_t filter, std::uint16_t flags, std::uint64_t udata) {
+    struct kevent64_s event{};
+    event.ident = static_cast<std::uint64_t>(fd);
+    event.filter = filter;
+    event.flags = flags;
+    event.udata = udata;
     changes_.push_back(event);
   }
 #else
@@ -184,7 +218,9 @@ Worker::Worker(const Options& options, const Workload& workload, std::size_t ind
       timeout_(options.timeout_ms)
 #ifdef __APPLE__
       ,
-      multi_threaded_(options.threads > 1)
+      multi_threaded_(options.threads > 1),
+      coalesce_enabled_(options.coalesce),
+      busy_poll_window_(options.busy_poll_us)
 #endif
 {
   const auto clients =
@@ -284,10 +320,18 @@ Count Worker::dispatch(Count permits, Time send_now) {
     }
     if (conn.capacity() > 0) markIdle(idx);
   }
+#ifdef __APPLE__
+  if (started > 0) idle_since_ = Time::min();
+#endif
   return started;
 }
 
 void Worker::run() {
+#ifdef __APPLE__
+  if (!coalesce_enabled_ || busy_poll_window_.count() > 0) {
+    (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+  }
+#endif
   auto& poll = *poll_;
   bool started = false, admission_closed = false;
   bool have_now = false;
@@ -359,10 +403,25 @@ void Worker::run() {
     }
 
     Time wait_now = (idle_count_ > 0 || do_scan) ? Clock::now() : now;
+    Clock::duration poll_delay = wake_at - wait_now;
 #ifdef __APPLE__
-    if (multi_threaded_ && connections_.size() >= 4 && stage == Stage::Measure &&
-        !admission_closed && idle_count_ == 0 && last_ready_count_ > 0 &&
-        run_.cutoff() == run_.deadline) {
+    bool busy_polling = false;
+    if (busy_poll_window_.count() > 0 && stage == Stage::Measure && !admission_closed &&
+        poll_delay > Clock::duration::zero()) {
+      if (idle_since_ == Time::min()) {
+        idle_since_ = wait_now;
+        busy_polling = true;
+      } else if (wait_now - idle_since_ < busy_poll_window_) {
+        busy_polling = true;
+      }
+    }
+    if (busy_polling) {
+      poll_delay = Clock::duration::zero();
+      active_streak_ = 0;
+      coalesce_us_ = 0;
+    } else if (coalesce_enabled_ && multi_threaded_ && connections_.size() >= 4 &&
+               stage == Stage::Measure && !admission_closed && idle_count_ == 0 &&
+               last_ready_count_ > 0 && run_.cutoff() == run_.deadline) {
       const std::size_t target_batch = std::min<std::size_t>(connections_.size() * 3 / 4, 32);
       if (active_streak_ < 2) {
         ++active_streak_;
@@ -388,6 +447,7 @@ void Worker::run() {
             struct timespec ts{0, static_cast<long>(sleep_ns)};
             ::nanosleep(&ts, nullptr);
             wait_now = Clock::now();
+            poll_delay = wake_at - wait_now;
           }
         }
       }
@@ -396,17 +456,28 @@ void Worker::run() {
       coalesce_us_ = 0;
     }
 #endif
-    int n = poll.wait(wake_at - wait_now);
+    int n = poll.wait(poll_delay);
     if (n < 0 && errno != EINTR) throw std::runtime_error("worker socket poll failed");
     if (n <= 0) {
 #ifdef __APPLE__
-      last_ready_count_ = 0;
+      if (busy_polling) {
+        if (multi_threaded_) {
+          const auto rem =
+              std::chrono::duration_cast<std::chrono::nanoseconds>(wake_at - Clock::now()).count();
+          if (rem > 0) paceSpinNs(std::min<std::uint64_t>(500, static_cast<std::uint64_t>(rem)));
+        } else {
+          cpuRelax();
+        }
+      } else {
+        last_ready_count_ = 0;
+      }
 #endif
       continue;
     }
     now = Clock::now();
     have_now = true;
 #ifdef __APPLE__
+    idle_since_ = Time::min();
     last_ready_count_ = poll.readyIndices().size();
 #endif
     for (std::size_t idx : poll.readyIndices()) {

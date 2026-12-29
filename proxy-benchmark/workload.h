@@ -33,6 +33,8 @@ struct Options {
   std::size_t pipeline_len = 1;
   int timeout_ms = 1000;
   int seconds = 30;
+  bool coalesce = true;
+  int busy_poll_us = 0;
 };
 
 bool parseOptions(int argc, char** argv, Options& options, std::string& error);

@@ -60,9 +60,12 @@ class Worker {
   bool need_full_scan_ = true;
 #ifdef __APPLE__
   const bool multi_threaded_;
+  const bool coalesce_enabled_;
+  const std::chrono::microseconds busy_poll_window_;
   std::size_t last_ready_count_ = 0;
   std::size_t active_streak_ = 0;
   std::uint32_t coalesce_us_ = 0;
+  Time idle_since_ = Time::min();
 #endif
   std::atomic<bool> ready_{false}, drained_{false}, failed_{false};
   std::string error_;

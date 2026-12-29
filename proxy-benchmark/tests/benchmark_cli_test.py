@@ -17,7 +17,7 @@ import unittest
 
 COLUMNS = (
     "sec target_qps sent_qps total_qps fail_qps dropped_qps inflight "
-    "avg_ms p50_ms p99_ms p999_ms max_ms"
+    "avg_ns p50_ns p99_ns p999_ns p9999_ns max_ns"
 ).split()
 # One nanosecond supplies enough permits to fill both 64-command batches.
 FULL_BATCH_QPS = 10**12
@@ -95,15 +95,25 @@ class BenchmarkTest(unittest.TestCase):
         if expected_plan is not None:
             self.assertEqual(totals["planned"], expected_plan)
         self.assertEqual(totals["planned"], totals["success"] + totals["failed"] + totals["dropped"])
+        for key in ("avg_ns", "p50_ns", "p99_ns", "p999_ns", "p9999_ns", "max_ns"):
+            self.assertIn(key, totals)
+        self.assertLessEqual(totals["p50_ns"], totals["p99_ns"])
+        self.assertLessEqual(totals["p99_ns"], totals["p999_ns"])
+        self.assertLessEqual(totals["p999_ns"], totals["p9999_ns"])
+        self.assertLessEqual(totals["p9999_ns"], totals["max_ns"])
         rows = []
         for line in lines[1:-1]:
             fields = line.split()
             self.assertEqual(len(fields), len(COLUMNS), line)
             row = dict(zip(COLUMNS, fields))
             if float(row["total_qps"]) == 0:
-                self.assertEqual([row[k] for k in COLUMNS[-5:]], ["-"] * 5)
+                self.assertEqual([row[k] for k in COLUMNS[-6:]], ["-"] * 6)
             else:
                 self.assertLessEqual(float(row["fail_qps"]), float(row["total_qps"]))
+                self.assertLessEqual(int(row["p50_ns"]), int(row["p99_ns"]))
+                self.assertLessEqual(int(row["p99_ns"]), int(row["p999_ns"]))
+                self.assertLessEqual(int(row["p999_ns"]), int(row["p9999_ns"]))
+                self.assertLessEqual(int(row["p9999_ns"]), int(row["max_ns"]))
             rows.append(row)
         self.assertTrue(rows)
         self.assertEqual(int(rows[-1]["inflight"]), 0)
@@ -139,7 +149,7 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(totals["reply_errors"], batches)
         self.assertEqual(totals["success"], len(wire) - batches)
         # The first half of each batch settles before the second half arrives.
-        self.assertGreater(float(rows[0]["p99_ms"]) - float(rows[0]["p50_ms"]), 80)
+        self.assertGreater(int(rows[0]["p99_ns"]) - int(rows[0]["p50_ns"]), 80_000_000)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS kqueue descriptor budget")
     def test_one_event_queue_per_worker(self):
@@ -218,7 +228,7 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(totals["timeouts"], 3)
         self.assertEqual(totals["disconnected"], 0)
         self.assertEqual(totals["success"], len(measured) - len(first_keys))
-        self.assertGreater(max(float(r["max_ms"]) for r in rows if r["max_ms"] != "-"), 200)
+        self.assertGreater(max(int(r["max_ns"]) for r in rows if r["max_ns"] != "-"), 200_000_000)
 
     def test_cmd_samples_the_keyspace_uniformly_with_replacement(self):
         reads = []
@@ -360,7 +370,8 @@ class BenchmarkTest(unittest.TestCase):
         final = rows[-1]
         self.assertGreater(float(final["fail_qps"]), 0)
         self.assertEqual(final["total_qps"], final["fail_qps"])
-        self.assertGreater(float(final["p999_ms"]), 1250)
+        self.assertGreater(int(final["p999_ns"]), 1_250_000_000)
+        self.assertGreater(int(final["p9999_ns"]), 1_250_000_000)
 
     def test_last_global_permit_at_the_deadline(self):
         received = []
@@ -632,6 +643,8 @@ class BenchmarkTest(unittest.TestCase):
                 ["--cmd=SET k __rand_str:100000000__"],
                 ["--cmd=GET __rand__int__", "--rand_int_length=100000000"],
                 ["--cmd=SET __rand_str:40000000__ __rand_str:40000000__"],
+                ["--cmd=PING", "--no-coalesce=1"],
+                ["--cmd=PING", "--busy-poll-us=-1"],
             ]
             for extra in bad_cases:
                 with self.subTest(extra=extra):
@@ -646,6 +659,15 @@ class BenchmarkTest(unittest.TestCase):
             )
             self.assertEqual(wildcard_server.returncode, 2,
                              wildcard_server.stdout + wildcard_server.stderr)
+
+    def test_no_coalesce_and_busy_poll_options(self):
+        with serve(lambda conn, args: b"+PONG\r\n") as port:
+            proc = invoke(port, "PING", "--qps", "200", "--threads", "2", "--clients", "4",
+                          "--seconds", "1", "--no-coalesce", "--busy-poll-us", "50")
+        totals, _ = self.report(proc)
+        self.assertGreaterEqual(totals["success"], 50)
+        self.assertEqual(totals["failed"], 0)
+        self.assertGreater(totals["p9999_ns"], 0)
 
 
 if __name__ == "__main__":

@@ -79,14 +79,47 @@ int main() {
   Window w;
   RP_REQUIRE(reports.take(0, 2, w));
   RP_REQUIRE(w.latency.count() == 1000 && w.failures.reply == 1);
-  RP_REQUIRE(w.latency.percentile(500) == 10);
-  RP_REQUIRE(w.latency.percentile(990) == 20);
-  RP_REQUIRE(w.latency.percentile(999) >= 1000 && w.latency.percentile(999) <= 1010);
-  RP_REQUIRE(w.latency.maximumUs() == 10000 && w.latency.averageUs() == 33.8);
+  RP_REQUIRE(w.latency.percentileNs(5000) >= 10000 && w.latency.percentileNs(5000) <= 10128);
+  RP_REQUIRE(w.latency.percentileNs(9900) >= 20000 && w.latency.percentileNs(9900) <= 20256);
+  RP_REQUIRE(w.latency.percentileNs(9990) >= 1000000 && w.latency.percentileNs(9990) <= 1010000);
+  RP_REQUIRE(w.latency.percentileNs(9999) == 10000000);
+  RP_REQUIRE(w.latency.maximumNs() == 10000000 && w.latency.averageNs() == 33800.0);
   a.close(start + 1100ms);
   b.close(start + 1100ms);
   RP_REQUIRE(reports.take(1, 2, w));
-  RP_REQUIRE(w.latency.count() == 1 && w.latency.maximumUs() == 5000);
+  RP_REQUIRE(w.latency.count() == 1 && w.latency.maximumNs() == 5000000);
+
+  // Nanosecond precision (<256ns exact) and p9999 (1 in 10,000) accuracy.
+  {
+    Histogram ns_hist;
+    for (int i = 0; i < 9999; ++i) ns_hist.add(std::chrono::nanoseconds(123));
+    ns_hist.add(std::chrono::nanoseconds(98765));
+    RP_REQUIRE(ns_hist.count() == 10000);
+    RP_REQUIRE(ns_hist.percentileNs(5000) == 123);
+    RP_REQUIRE(ns_hist.percentileNs(9900) == 123);
+    RP_REQUIRE(ns_hist.percentileNs(9990) == 123);
+    RP_REQUIRE(ns_hist.percentileNs(9999) == 123);
+    RP_REQUIRE(ns_hist.percentileNs(10000) == 98765);
+    RP_REQUIRE(ns_hist.maximumNs() == 98765);
+
+    // 10,000 samples: with 2 tail samples, rank 9999 hits 50000 ns and max hits 80000 ns.
+    Histogram tail_hist;
+    for (int i = 0; i < 9998; ++i) tail_hist.add(std::chrono::nanoseconds(100));
+    tail_hist.add(std::chrono::nanoseconds(50000));
+    tail_hist.add(std::chrono::nanoseconds(80000));
+    RP_REQUIRE(tail_hist.percentileNs(9990) == 100);
+    RP_REQUIRE(tail_hist.percentileNs(9999) >= 50000 && tail_hist.percentileNs(9999) <= 50500);
+    RP_REQUIRE(tail_hist.maximumNs() == 80000);
+
+    // Reset clears active buckets cleanly for reuse.
+    tail_hist.reset();
+    RP_REQUIRE(tail_hist.count() == 0);
+    RP_REQUIRE(tail_hist.maximumNs() == 0);
+    tail_hist.add(std::chrono::nanoseconds(42));
+    RP_REQUIRE(tail_hist.count() == 1);
+    RP_REQUIRE(tail_hist.percentileNs(5000) == 42);
+    RP_REQUIRE(tail_hist.maximumNs() == 42);
+  }
 
   // F2 regression: TokenBucket::arrivals must saturate rather than wrap uint64_t.
   {
@@ -104,12 +137,12 @@ int main() {
     Histogram neg;
     neg.add(-5000ns);
     RP_REQUIRE(neg.count() == 1);
-    RP_REQUIRE(neg.maximumUs() == 0.0);
-    RP_REQUIRE(neg.averageUs() == 0.0);
+    RP_REQUIRE(neg.maximumNs() == 0);
+    RP_REQUIRE(neg.averageNs() == 0.0);
 
     Histogram pos;
     pos.add(500us);
-    RP_REQUIRE(pos.percentile(0) >= 500.0 && pos.percentile(0) <= pos.maximumUs());
+    RP_REQUIRE(pos.percentileNs(0) >= 500000 && pos.percentileNs(0) <= pos.maximumNs());
   }
 
   return 0;

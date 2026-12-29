@@ -1,6 +1,7 @@
 #include "metrics.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 
 namespace benchmark {
@@ -59,37 +60,60 @@ Time TokenBucket::nextArrival() const {
 
 void Histogram::add(Clock::duration latency) {
   const auto raw_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(latency).count();
-  const Count ns = raw_ns > 0 ? static_cast<Count>(raw_ns) : 0;
-  const Count us = ns / 1000;
-  unsigned shift = us < 256 ? 0 : 56 - __builtin_clzll(us);
-  ++bins_[shift * 128 + (us >> shift)];
+  addNs(raw_ns > 0 ? static_cast<Count>(raw_ns) : 0);
+}
+
+void Histogram::addNs(Count ns) {
+  const unsigned shift = ns < 256 ? 0 : static_cast<unsigned>(56 - __builtin_clzll(ns));
+  const std::size_t idx =
+      static_cast<std::size_t>(shift) * 128 + static_cast<std::size_t>(ns >> shift);
+  ++bins_[idx];
+  if (idx < min_bin_) min_bin_ = idx;
+  if (idx > max_bin_) max_bin_ = idx;
   ++count_;
-  sum_ns_ += ns;
+  sum_ns_ += static_cast<double>(ns);
   max_ns_ = std::max(max_ns_, ns);
 }
 
 void Histogram::merge(const Histogram& other) {
   if (!other.count_) return;
-  for (std::size_t i = 0; i < bins_.size(); ++i) bins_[i] += other.bins_[i];
+  for (std::size_t i = other.min_bin_; i <= other.max_bin_; ++i) bins_[i] += other.bins_[i];
+  if (other.min_bin_ < min_bin_) min_bin_ = other.min_bin_;
+  if (other.max_bin_ > max_bin_) max_bin_ = other.max_bin_;
   count_ += other.count_;
   sum_ns_ += other.sum_ns_;
   max_ns_ = std::max(max_ns_, other.max_ns_);
 }
 
-double Histogram::percentile(unsigned per_mille) const {
+void Histogram::reset() noexcept {
+  if (count_ > 0) {
+    std::memset(bins_.data() + min_bin_, 0, (max_bin_ - min_bin_ + 1) * sizeof(Count));
+    min_bin_ = kBins;
+    max_bin_ = 0;
+    count_ = 0;
+    sum_ns_ = 0;
+    max_ns_ = 0;
+  }
+}
+
+Count Histogram::percentileNs(unsigned per_ten_thousand) const {
   if (!count_) return 0;
-  Count rank = count_ / 1000 * per_mille + (count_ % 1000 * per_mille + 999) / 1000;
+  if (per_ten_thousand >= 10000) return max_ns_;
+  Count rank =
+      count_ / 10000 * per_ten_thousand + (count_ % 10000 * per_ten_thousand + 9999) / 10000;
   if (rank == 0) rank = 1;
-  for (std::size_t i = 0; i < bins_.size(); ++i) {
+  for (std::size_t i = min_bin_; i <= max_bin_; ++i) {
     if (bins_[i] < rank) {
       rank -= bins_[i];
       continue;
     }
     const unsigned shift = i < 256 ? 0 : static_cast<unsigned>(i / 128 - 1);
-    const Count upper = ((static_cast<Count>(i - shift * 128) + 1) << shift) - 1;
-    return std::min<double>(upper, maximumUs());
+    const Count sub = static_cast<Count>(i - static_cast<std::size_t>(shift) * 128);
+    const Count upper =
+        (shift == 56 && sub == 255) ? std::numeric_limits<Count>::max() : ((sub + 1) << shift) - 1;
+    return std::min(upper, max_ns_);
   }
-  return maximumUs();
+  return max_ns_;
 }
 
 void Window::merge(const Window& other) {
@@ -98,6 +122,14 @@ void Window::merge(const Window& other) {
   sent += other.sent;
   failures.merge(other.failures);
   dropped += other.dropped;
+}
+
+void Window::reset() noexcept {
+  latency.reset();
+  started = 0;
+  sent = 0;
+  failures.reset();
+  dropped = 0;
 }
 
 void Reports::publish(Count index, const Window& window) {
@@ -119,7 +151,7 @@ bool Reports::take(Count index, std::size_t producers, Window& result) {
 void Timeline::rotate(Time when) {
   do {
     reports_.publish(index_++, window_);
-    window_ = {};
+    window_.reset();
     end_ += std::chrono::seconds(1);
   } while (when >= end_);
 }

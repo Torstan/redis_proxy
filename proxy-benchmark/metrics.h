@@ -41,16 +41,24 @@ class TokenBucket {
 
 class Histogram {
  public:
+  static constexpr std::size_t kBins = 128 * 58;
+
   void add(Clock::duration latency);
+  void addNs(Count ns);
   void merge(const Histogram& other);
+  void reset() noexcept;
   Count count() const { return count_; }
-  double averageUs() const { return count_ ? sum_ns_ / (1000.0 * count_) : 0; }
-  double maximumUs() const { return max_ns_ / 1000.0; }
-  double percentile(unsigned per_mille) const;
+  double averageNs() const { return count_ ? sum_ns_ / static_cast<double>(count_) : 0.0; }
+  Count maximumNs() const { return max_ns_; }
+  // per_ten_thousand: 5000 = p50, 9900 = p99, 9990 = p99.9, 9999 = p99.99, 10000 = max.
+  Count percentileNs(unsigned per_ten_thousand) const;
 
  private:
-  // Exact microseconds up to 255, then 128 subdivisions per power of two.
-  std::array<Count, 128 * 58> bins_{};
+  // Exact 1 ns resolution for [0, 255] ns, then 128 subdivisions per power of two (<0.78% error)
+  // covering the full 64-bit nanosecond range.
+  std::array<Count, kBins> bins_{};
+  std::size_t min_bin_ = kBins;
+  std::size_t max_bin_ = 0;
   Count count_ = 0;
   double sum_ns_ = 0;
   Count max_ns_ = 0;
@@ -68,6 +76,11 @@ struct Failures {
     timeout += other.timeout;
     disconnected += other.disconnected;
   }
+  void reset() noexcept {
+    reply = 0;
+    timeout = 0;
+    disconnected = 0;
+  }
 };
 
 struct Window {
@@ -77,6 +90,7 @@ struct Window {
   Failures failures;
   Count dropped = 0;
   void merge(const Window& other);
+  void reset() noexcept;
 };
 
 // Each producer submits a sealed window once. The reporter reads a window

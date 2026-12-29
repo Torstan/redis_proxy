@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <iomanip>
 #include <iostream>
@@ -41,6 +42,7 @@ class Output {
       if (!reports_.take(index_, producers_, w)) break;
       ++index_;
       Count settled = w.latency.count();
+      total_latency_.merge(w.latency);
       started_ += w.started;
       sent_ += w.sent;
       failures_.merge(w.failures);
@@ -51,21 +53,29 @@ class Output {
                 << ' ' << w.sent / duration << ' ' << settled / duration << ' '
                 << w.failures.total() / duration << ' ' << w.dropped / duration << ' ' << inflight;
       if (!settled) {
-        std::cout << " - - - - -";
+        std::cout << " - - - - - -";
       } else {
-        std::cout << ' ' << w.latency.averageUs() / 1000 << ' ' << w.latency.percentile(500) / 1000
-                  << ' ' << w.latency.percentile(990) / 1000 << ' '
-                  << w.latency.percentile(999) / 1000 << ' ' << w.latency.maximumUs() / 1000;
+        const auto avg_ns = static_cast<Count>(std::llround(w.latency.averageNs()));
+        std::cout << ' ' << avg_ns << ' ' << w.latency.percentileNs(5000) << ' '
+                  << w.latency.percentileNs(9900) << ' ' << w.latency.percentileNs(9990) << ' '
+                  << w.latency.percentileNs(9999) << ' ' << w.latency.maximumNs();
       }
       std::cout << '\n' << std::flush;
     }
   }
 
   void summary(Count planned) const {
+    const auto avg_ns =
+        total_latency_.count() ? static_cast<Count>(std::llround(total_latency_.averageNs())) : 0;
     std::cout << "summary planned=" << planned << " sent=" << sent_ << " success=" << success_
               << " failed=" << failures_.total() << " dropped=" << dropped_
               << " timeouts=" << failures_.timeout << " disconnected=" << failures_.disconnected
-              << " reply_errors=" << failures_.reply << '\n'
+              << " reply_errors=" << failures_.reply << " avg_ns=" << avg_ns
+              << " p50_ns=" << total_latency_.percentileNs(5000)
+              << " p99_ns=" << total_latency_.percentileNs(9900)
+              << " p999_ns=" << total_latency_.percentileNs(9990)
+              << " p9999_ns=" << total_latency_.percentileNs(9999)
+              << " max_ns=" << total_latency_.maximumNs() << '\n'
               << std::flush;
     if (planned != success_ + failures_.total() + dropped_ ||
         started_ != success_ + failures_.total())
@@ -77,6 +87,7 @@ class Output {
   std::size_t producers_;
   Count rate_, index_ = 0, started_ = 0, sent_ = 0, success_ = 0, dropped_ = 0;
   Failures failures_;
+  Histogram total_latency_;
 };
 
 void measure(const Options& options, const Workload& workload) {
@@ -103,7 +114,7 @@ void measure(const Options& options, const Workload& workload) {
     }
 
     std::cout << "sec target_qps sent_qps total_qps fail_qps dropped_qps inflight "
-                 "avg_ms p50_ms p99_ms p999_ms max_ms\n"
+                 "avg_ns p50_ns p99_ns p999_ns p9999_ns max_ns\n"
               << std::flush;
     run.start = Clock::now();
     scheduler.start(run.start);

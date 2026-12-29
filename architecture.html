@@ -75,7 +75,7 @@
     .box { min-width: 0; padding: 1rem; background: var(--surface); border: 1px solid var(--stroke); border-radius: 4px; }
     .box strong, .box span { display: block; }
     .box strong { line-height: 1.35; }
-    .box span { margin-top: .4rem; color: var(--muted); font-size: .875rem; }
+    .box span { margin-top: .4rem; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
     .hop { text-align: center; font-size: .75rem; color: var(--muted); }
     .hop b { display: block; color: var(--accent); font: 1.25rem/1 var(--mono); }
     .notes { margin-top: 1rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.5rem; }
@@ -267,7 +267,7 @@
       <figure><div class="stage"><div class="flow">
         <div class="box"><strong>共享原子令牌桶</strong><span>全部连接就绪后按全局 QPS 计时，桶容量为 5 ms 的目标请求量，向上取整。一次原子更新结算过期和本批领取的份额。</span></div>
         <div class="hop">按空闲容量领取<b aria-hidden="true">←</b></div>
-        <div class="box"><strong>I/O 工作线程</strong><span>macOS 用 kqueue 持续监听套接字且不链接 libco hook，多线程全在途小批时启用受 wake_at 裁剪的自适应合并；其他平台用 libco 等待就绪。空闲连接每批默认发一条命令，--cmd 模板按 64 位种子替换随机占位符（无占位符零拷贝复用）。回复端以 O(1) 内存流式消费任意 RESP2 帧并按 FIFO 计时，整批收齐后连接可再次发包。</span></div>
+        <div class="box"><strong>I/O 工作线程</strong><span>macOS 用 kevent64（零超时走 KEVENT_FLAG_IMMEDIATE）持续监听本线程套接字且不链接 libco hook，支持 --no-coalesce 与 --busy-poll-us；其他平台用 libco 等待就绪。空闲连接按 --cmd 模板发包，回复端以 O(1) 内存流式解析并写入稀疏重置的原生纳秒直方图（输出 avg_ns / p50_ns / p99_ns / p999_ns / p9999_ns / max_ns）。</span></div>
         <div class="hop">RESP2<b aria-hidden="true">⇄</b></div>
         <div class="box"><strong>代理或 Redis</strong><span>直接执行 --cmd 所指定的 RESP2 命令（如 PING、GET、SET、HMSET、HGETALL）。任意非错误 RESP2 回复计成功，顶层 - 错误计入 reply_errors。</span></div>
       </div></div>

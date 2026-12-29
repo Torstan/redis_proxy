@@ -284,6 +284,11 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
       return fail(error,
                   "--command was removed. Use --cmd TEMPLATE instead (e.g. --cmd 'PING', --cmd "
                   "'GET __rand__int__', --cmd 'HGETALL __rand__int__').");
+    if (arg == "--no-coalesce") {
+      if (has_inline_value) return fail(error, "--no-coalesce does not take a value");
+      o.coalesce = false;
+      continue;
+    }
     if (!has_inline_value) {
       if (++i == argc) return fail(error, "missing value for " + arg);
       value = argv[i];
@@ -314,6 +319,8 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
       ok = number(value, o.timeout_ms);
     else if (arg == "--seconds")
       ok = number(value, o.seconds);
+    else if (arg == "--busy-poll-us")
+      ok = number(value, o.busy_poll_us, true);
     else
       return fail(error, "unknown option " + arg);
     if (!ok) return fail(error, "invalid value for " + arg);
@@ -332,6 +339,7 @@ void usage(std::ostream& out) {
   out << "usage: proxy-benchmark --server IPv4:port --cmd TEMPLATE --qps N\n"
          "       [--threads 1] [--clients 50] [--rand_int_count 10000] [--rand_int_length 16]\n"
          "       [--rand_str_length 16] [--timeout-ms 1000] [--pipeline-len 1] [--seconds 30]\n"
+         "       [--no-coalesce] [--busy-poll-us 0]\n"
          "All clients connect before measurement. An idle connection sends up to --pipeline-len "
          "commands\n"
          "and waits for every reply in the batch. The default is one request per connection at a "
