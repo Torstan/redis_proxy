@@ -165,13 +165,10 @@ int main() {
   RequireEqual(rules.validate("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 1).message(),
                "ERR proxy rejected unknown command");
 
-  redis_proxy::CommandRule custom;
-  custom.allowed = true;
-  custom.min_argc = 1;
-  custom.max_argc = 1;
-  rules.setRuleForTest("PING", custom);
   RP_REQUIRE(rules.validate("PING", 1).ok());
-  RP_REQUIRE(!rules.validate("PING", 2).ok());
+  RP_REQUIRE(rules.validate("PING", 2).ok());
+  RP_REQUIRE(!rules.validate("PING", 3).ok());
+  RP_REQUIRE(!rules.validate("GET", 3).ok());
 
   std::cout << "command_rules_test passed\n";
   return 0;

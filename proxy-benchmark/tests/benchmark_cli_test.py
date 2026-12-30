@@ -643,6 +643,9 @@ class BenchmarkTest(unittest.TestCase):
                 ["--cmd=SET k __rand_str:100000000__"],
                 ["--cmd=GET __rand__int__", "--rand_int_length=100000000"],
                 ["--cmd=SET __rand_str:40000000__ __rand_str:40000000__"],
+                ["--cmd=GET __rand__intfoo__"],
+                ["--cmd=GET __rand_int:__"],
+                ["--cmd=SET k __rand_str_x__"],
                 ["--cmd=PING", "--no-coalesce=1"],
                 ["--cmd=PING", "--busy-poll-us=-1"],
             ]
@@ -653,12 +656,27 @@ class BenchmarkTest(unittest.TestCase):
                         capture_output=True, text=True, timeout=12,
                     )
                     self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-            wildcard_server = subprocess.run(
-                [BINARY, "--server", "0.0.0.0:" + port, "--cmd=PING", "--qps", "1"],
-                capture_output=True, text=True, timeout=12,
-            )
-            self.assertEqual(wildcard_server.returncode, 2,
-                             wildcard_server.stdout + wildcard_server.stderr)
+            for wildcard_host in ("0.0.0.0", "*", "0"):
+                with self.subTest(wildcard_host=wildcard_host):
+                    wildcard_server = subprocess.run(
+                        [BINARY, "--server", wildcard_host + ":" + port, "--cmd=PING", "--qps", "1"],
+                        capture_output=True, text=True, timeout=12,
+                    )
+                    self.assertEqual(wildcard_server.returncode, 2,
+                                     wildcard_server.stdout + wildcard_server.stderr)
+
+    def test_cmd_preserves_non_placeholder_double_underscores(self):
+        received = []
+
+        def respond(_conn, args):
+            received.append(args)
+            return b"+OK\r\n"
+
+        with serve(respond) as port:
+            proc = invoke(port, "GET __custom__", "--qps", "20", "--clients", "1", "--seconds", "1")
+        totals, _ = self.report(proc)
+        self.assertGreaterEqual(totals["success"], 1)
+        self.assertTrue(all(args == [b"GET", b"__custom__"] for args in received))
 
     def test_no_coalesce_and_busy_poll_options(self):
         with serve(lambda conn, args: b"+PONG\r\n") as port:

@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <utility>
 
 #include "co_routine.h"
 
@@ -15,6 +16,9 @@ namespace redis_proxy {
 namespace {
 
 constexpr int kWriteVectors = 64;
+#if defined(__APPLE__)
+thread_local uint32_t g_thread_read_events = 0;
+#endif
 
 using ReadFn = ssize_t (*)(int, void*, std::size_t);
 using WriteFn = ssize_t (*)(int, const void*, std::size_t);
@@ -82,21 +86,6 @@ Status WriteOnce(int fd, const iovec* vec, int count, std::size_t* written) {
 CoSocket::CoSocket(int fd) : fd_(fd) {}
 
 CoSocket::~CoSocket() { close(); }
-
-CoSocket::CoSocket(CoSocket&& other) noexcept
-    : fd_(other.fd_), watcher_(std::move(other.watcher_)) {
-  other.fd_ = -1;
-}
-
-CoSocket& CoSocket::operator=(CoSocket&& other) noexcept {
-  if (this != &other) {
-    close();
-    fd_ = other.fd_;
-    watcher_ = std::move(other.watcher_);
-    other.fd_ = -1;
-  }
-  return *this;
-}
 
 void CoSocket::reset(int fd) {
   close();
@@ -169,6 +158,9 @@ Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first, bool* 
     } while (n < 0 && errno == EINTR);
     if (n > 0) {
       out->commitWrite(static_cast<std::size_t>(n));
+#if defined(__APPLE__)
+      ++g_thread_read_events;
+#endif
       if (filled) *filled = (static_cast<std::size_t>(n) == writable);
       return Status::Ok();
     }
@@ -233,5 +225,11 @@ Status CoSocket::writeRemaining(const BufferChain& chain, std::size_t offset, in
   }
   return Status::Ok();
 }
+
+#if defined(__APPLE__)
+uint32_t CoSocket::takeThreadReadEvents() noexcept {
+  return std::exchange(g_thread_read_events, 0);
+}
+#endif
 
 }  // namespace redis_proxy

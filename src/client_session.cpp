@@ -8,15 +8,14 @@
 
 namespace redis_proxy {
 
-ClientSession::ClientSession(int fd, const Config& config, CommandRules* rules,
-                             BackendPool* backend_pool, BlockPool* pool, uint32_t* activity_counter)
+ClientSession::ClientSession(int fd, const Config& config, const CommandRules* rules,
+                             BackendPool* backend_pool, BlockPool* pool)
     : socket_(fd),
       config_(config),
       rules_(rules),
       backend_pool_(backend_pool),
       pool_(pool),
-      client_in_(pool),
-      activity_counter_(activity_counter) {
+      client_in_(pool) {
   parser_.setLimits(config.max_bulk_bytes, config.max_array_elements, 8, config.max_request_bytes);
 }
 
@@ -115,7 +114,6 @@ void ClientSession::readerLoop() {
       }
       break;
     }
-    if (activity_counter_) ++(*activity_counter_);
     wait_before_read = !filled;
   }
 }

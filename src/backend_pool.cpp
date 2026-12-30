@@ -5,10 +5,9 @@
 
 namespace redis_proxy {
 
-BackendPool::BackendPool(const Config& config, BlockPool* pool, uint32_t* activity_counter)
-    : config_(config) {
+BackendPool::BackendPool(const Config& config, BlockPool* pool) : config_(config) {
   for (int i = 0; i < config_.backend_conns_per_worker; ++i) {
-    channels_.push_back(std::make_unique<BackendChannel>(config_.redis, pool, activity_counter));
+    channels_.push_back(std::make_unique<BackendChannel>(config_.redis, pool));
   }
 }
 

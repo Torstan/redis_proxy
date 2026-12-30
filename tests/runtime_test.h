@@ -71,5 +71,5 @@ inline std::string ReadBytes(redis_proxy::CoSocket* socket, redis_proxy::IoBuffe
   while (input->readableBytes() < size) {
     RP_REQUIRE(socket->readSome(input, 2000).ok());
   }
-  return input->slicePrefix(size).toStringForTest();
+  return ChainToString(input->slicePrefix(size));
 }

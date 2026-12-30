@@ -13,7 +13,7 @@ class FakeSink : public redis_proxy::ReplySink {
  public:
   void onBackendReply(redis_proxy::BufferChain reply) override {
     RP_REQUIRE(!co::co_is_enable_sys_hook());
-    replies.push_back(reply.toStringForTest());
+    replies.push_back(ChainToString(reply));
     if (on_reply) on_reply();
   }
   void onBackendFailure(const redis_proxy::Status&) override { ++failures; }

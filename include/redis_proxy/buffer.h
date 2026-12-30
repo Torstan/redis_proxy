@@ -77,7 +77,6 @@ class BufferChain {
   bool empty() const;
   std::size_t sliceCount() const;
   const BufferSlice& sliceAt(std::size_t index) const;
-  std::string toStringForTest() const;
 
  private:
   BufferSlice inline_[kInlineSlices];

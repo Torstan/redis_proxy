@@ -1,6 +1,5 @@
 add_executable(proxy-benchmark main.cpp worker.cpp connection.cpp workload.cpp metrics.cpp)
-target_link_libraries(proxy-benchmark PRIVATE cpp_util_conn_util redis_resp pthread
-                                              redis_proxy_warnings)
+target_link_libraries(proxy-benchmark PRIVATE cpp_util_conn_util pthread redis_proxy_warnings)
 if(REDIS_PROXY_USE_JEMALLOC)
   target_link_libraries(proxy-benchmark PRIVATE redis_proxy_jemalloc)
 endif()

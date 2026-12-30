@@ -17,7 +17,7 @@ using FdNotifier = conn_util::FdNotifier;
 
 class Worker {
  public:
-  Worker(const Config& config, CommandRules* rules);
+  Worker(const Config& config, const CommandRules* rules);
   ~Worker();
 
   void start();
@@ -26,7 +26,7 @@ class Worker {
 
  private:
   Config config_;
-  CommandRules* rules_;
+  const CommandRules* rules_;
   std::thread thread_;
   std::mutex mutex_;
   std::deque<int> pending_fds_;
@@ -34,7 +34,6 @@ class Worker {
   FdNotifier fd_notifier_;
   BlockPool pool_;
 #if defined(__APPLE__)
-  uint32_t tick_io_events_ = 0;
   uint32_t active_streak_ = 0;
   uint32_t coalesce_us_ = 0;
 #endif

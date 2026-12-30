@@ -19,7 +19,7 @@ int main() {
   RP_REQUIRE(frame.consumed == 22);
   RP_REQUIRE(frame.argc == 2);
   RequireEqual(frame.command_name, "GET");
-  RP_REQUIRE(input.slicePrefix(frame.consumed).toStringForTest() ==
+  RP_REQUIRE(ChainToString(input.slicePrefix(frame.consumed)) ==
              "*2\r\n$3\r\nGET\r\n$3\r\nkey\r\n");
 
   input.append("*1\r\n$4\r\nPING");
@@ -96,7 +96,7 @@ int main() {
   nested.append(nested_reply);
   redis_proxy::BufferChain reply;
   RP_REQUIRE(parser.nextReplyFrame(nested, &reply) == redis_proxy::ParseStatus::kOk);
-  RequireEqual(reply.toStringForTest(), nested_reply);
+  RequireEqual(ChainToString(reply), nested_reply);
 
   redis_proxy::RespParser fragmented_parser;
   fragmented_parser.setLimits(2 * 1024 * 1024, 1000000, 8);
@@ -181,7 +181,7 @@ int main() {
           ":-9223372036854775808\r\n", "$-1\r\n", "$0\r\n\r\n", "$3\r\nabc\r\n", "*-1\r\n",
           "*0\r\n", "*2\r\n*1\r\n:1\r\n*0\r\n"}) {
       RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out) == redis_proxy::ParseStatus::kOk);
-      RequireEqual(out.toStringForTest(), expected);
+      RequireEqual(ChainToString(out), expected);
     }
     RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out) == redis_proxy::ParseStatus::kNeedMore);
 
@@ -200,7 +200,7 @@ int main() {
     fast_parser.setLimits(8, 4, 0, 32);
     buf.append("+OK\r\n");
     RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out) == redis_proxy::ParseStatus::kOk);
-    RequireEqual(out.toStringForTest(), "+OK\r\n");
+    RequireEqual(ChainToString(out), "+OK\r\n");
     for (const char* depth0_bad : {"*0\r\n", "*-1\r\n", "*1\r\n:1\r\n"}) {
       buf.append(depth0_bad);
       RP_REQUIRE(fast_parser.nextReplyFrame(buf, &out) == redis_proxy::ParseStatus::kError);

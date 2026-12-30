@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "co_routine.h"
 #include "conn_util/endpoint.h"
 #include "redis_proxy/buffer.h"
@@ -16,8 +18,8 @@ class CoSocket {
 
   CoSocket(const CoSocket&) = delete;
   CoSocket& operator=(const CoSocket&) = delete;
-  CoSocket(CoSocket&& other) noexcept;
-  CoSocket& operator=(CoSocket&& other) noexcept;
+  CoSocket(CoSocket&& other) = delete;
+  CoSocket& operator=(CoSocket&& other) = delete;
 
   int fd() const { return fd_; }
   void reset(int fd);
@@ -34,6 +36,9 @@ class CoSocket {
   // Requires a nonblocking fd. A single writev never yields to another coroutine.
   // A full send buffer reports zero bytes written.
   Status tryWrite(const BufferChain* const* chains, std::size_t count, std::size_t* written);
+#if defined(__APPLE__)
+  static uint32_t takeThreadReadEvents() noexcept;
+#endif
 
  private:
   int fd_ = -1;

@@ -28,12 +28,14 @@ void CommandRules::insert(std::string_view command, const CommandRule& rule) {
   std::size_t idx = h & (kFastTableSize - 1);
   for (std::size_t probe = 0; probe < kFastTableSize; ++probe) {
     FastSlot& slot = fast_table_[idx];
-    if (slot.len == 0 ||
-        (slot.len == command.size() && std::memcmp(slot.name, buf, command.size()) == 0)) {
+    if (slot.len == 0) {
       std::memcpy(slot.name, buf, command.size());
       slot.len = static_cast<uint8_t>(command.size());
       slot.rule = rule;
       return;
+    }
+    if (slot.len == command.size() && std::memcmp(slot.name, buf, command.size()) == 0) {
+      std::abort();
     }
     idx = (idx + 1) & (kFastTableSize - 1);
   }
@@ -218,10 +220,6 @@ Status CommandRules::validate(std::string_view command, std::size_t argc) const 
     return Status::ProtocolError("ERR wrong number of arguments");
   }
   return Status::Ok();
-}
-
-void CommandRules::setRuleForTest(std::string_view command, const CommandRule& rule) {
-  insert(command, rule);
 }
 
 }  // namespace redis_proxy

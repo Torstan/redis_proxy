@@ -40,6 +40,33 @@ class Worker {
 
  private:
   class WorkerPoll;
+  class Coalescer {
+   public:
+#ifdef __APPLE__
+    explicit Coalescer(bool enabled) : enabled_(enabled) {}
+    bool enabled() const noexcept { return enabled_; }
+    void reset() noexcept {
+      active_streak_ = 0;
+      coalesce_us_ = 0;
+      last_ready_count_ = 0;
+    }
+    void onReady(std::size_t ready_count) noexcept { last_ready_count_ = ready_count; }
+    void maybeSleep(bool active, std::size_t conns, Time wake_at, Time& wait_now,
+                    Clock::duration& poll_delay) noexcept;
+
+   private:
+    bool enabled_;
+    std::size_t last_ready_count_ = 0;
+    std::size_t active_streak_ = 0;
+    std::uint32_t coalesce_us_ = 0;
+#else
+    explicit Coalescer(bool) {}
+    static constexpr bool enabled() noexcept { return false; }
+    void reset() noexcept {}
+    void onReady(std::size_t) noexcept {}
+    void maybeSleep(bool, std::size_t, Time, Time&, Clock::duration&) noexcept {}
+#endif
+  };
   void run();
   void markIdle(std::size_t index);
   std::size_t popIdle();
@@ -61,12 +88,7 @@ class Worker {
   const bool multi_threaded_;
   const std::chrono::microseconds busy_poll_window_;
   Time idle_since_ = Time::min();
-#ifdef __APPLE__
-  const bool coalesce_enabled_;
-  std::size_t last_ready_count_ = 0;
-  std::size_t active_streak_ = 0;
-  std::uint32_t coalesce_us_ = 0;
-#endif
+  Coalescer coalescer_;
   std::atomic<bool> ready_{false}, drained_{false}, failed_{false};
   std::string error_;
   std::thread thread_;

@@ -10,7 +10,7 @@ namespace redis_proxy {
 
 class BackendPool {
  public:
-  BackendPool(const Config& config, BlockPool* pool, uint32_t* activity_counter = nullptr);
+  BackendPool(const Config& config, BlockPool* pool);
 
   void start();
   void stop();

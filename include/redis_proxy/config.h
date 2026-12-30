@@ -24,8 +24,6 @@ struct Config {
   int write_timeout_ms = 30000;
 };
 
-bool LoadConfigFile(const std::string& path, Config* out);
 bool LoadConfigFromArgs(int argc, char** argv, Config* out);
-bool ValidateConfig(const Config& config);
 
 }  // namespace redis_proxy

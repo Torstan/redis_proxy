@@ -215,6 +215,46 @@ Time RunState::cutoff() {
   return expected;
 }
 
+#ifdef __APPLE__
+void Worker::Coalescer::maybeSleep(bool active, std::size_t conns, Time wake_at, Time& wait_now,
+                                   Clock::duration& poll_delay) noexcept {
+  if (!enabled_ || !active || last_ready_count_ == 0) {
+    active_streak_ = 0;
+    coalesce_us_ = 0;
+    return;
+  }
+  const std::size_t target_batch = std::min<std::size_t>(conns * 3 / 4, 32);
+  if (active_streak_ < 2) {
+    ++active_streak_;
+    return;
+  }
+  constexpr std::uint32_t kMinCoalesceUs = 50;
+  constexpr std::uint32_t kMaxCoalesceUs = 100;
+  constexpr std::uint32_t kStepUs = 25;
+  if (last_ready_count_ >= target_batch) {
+    coalesce_us_ = coalesce_us_ > kStepUs ? coalesce_us_ - kStepUs : 0;
+  } else if (last_ready_count_ * 2 < target_batch) {
+    if (coalesce_us_ < kMinCoalesceUs) {
+      coalesce_us_ = kMinCoalesceUs;
+    } else if (coalesce_us_ < kMaxCoalesceUs) {
+      coalesce_us_ = std::min(kMaxCoalesceUs, coalesce_us_ + kStepUs);
+    }
+  }
+  if (coalesce_us_ > 0 && wake_at > wait_now) {
+    const auto budget_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(wake_at - wait_now).count();
+    const auto sleep_ns =
+        std::min<std::int64_t>(static_cast<std::int64_t>(coalesce_us_) * 1000, budget_ns);
+    if (sleep_ns > 0) {
+      struct timespec ts{0, static_cast<long>(sleep_ns)};
+      ::nanosleep(&ts, nullptr);
+      wait_now = Clock::now();
+      poll_delay = wake_at - wait_now;
+    }
+  }
+}
+#endif
+
 Worker::Worker(const Options& options, const Workload& workload, std::size_t index, RunState& run,
                Reports& reports)
     : run_(run),
@@ -223,12 +263,8 @@ Worker::Worker(const Options& options, const Workload& workload, std::size_t ind
       pipeline_len_(options.pipeline_len),
       timeout_(options.timeout_ms),
       multi_threaded_(options.threads > 1),
-      busy_poll_window_(options.busy_poll_us)
-#ifdef __APPLE__
-      ,
-      coalesce_enabled_(options.coalesce)
-#endif
-{
+      busy_poll_window_(options.busy_poll_us),
+      coalescer_(options.coalesce) {
   const auto clients =
       options.clients / options.threads + (index < options.clients % options.threads);
   connections_.reserve(clients);
@@ -399,49 +435,13 @@ void Worker::run() {
     }
     if (busy_polling) {
       poll_delay = Clock::duration::zero();
-#ifdef __APPLE__
-      active_streak_ = 0;
-      coalesce_us_ = 0;
-#endif
+      coalescer_.reset();
+    } else if (coalescer_.enabled()) {
+      const bool can_coalesce = multi_threaded_ && connections_.size() >= 4 &&
+                                stage == Stage::Measure && !admission_closed && idle_count_ == 0 &&
+                                run_.cutoff() == run_.deadline;
+      coalescer_.maybeSleep(can_coalesce, connections_.size(), wake_at, wait_now, poll_delay);
     }
-#ifdef __APPLE__
-    else if (coalesce_enabled_ && multi_threaded_ && connections_.size() >= 4 &&
-             stage == Stage::Measure && !admission_closed && idle_count_ == 0 &&
-             last_ready_count_ > 0 && run_.cutoff() == run_.deadline) {
-      const std::size_t target_batch = std::min<std::size_t>(connections_.size() * 3 / 4, 32);
-      if (active_streak_ < 2) {
-        ++active_streak_;
-      } else {
-        constexpr std::uint32_t kMinCoalesceUs = 50;
-        constexpr std::uint32_t kMaxCoalesceUs = 100;
-        constexpr std::uint32_t kStepUs = 25;
-        if (last_ready_count_ >= target_batch) {
-          coalesce_us_ = coalesce_us_ > kStepUs ? coalesce_us_ - kStepUs : 0;
-        } else if (last_ready_count_ * 2 < target_batch) {
-          if (coalesce_us_ < kMinCoalesceUs) {
-            coalesce_us_ = kMinCoalesceUs;
-          } else if (coalesce_us_ < kMaxCoalesceUs) {
-            coalesce_us_ = std::min(kMaxCoalesceUs, coalesce_us_ + kStepUs);
-          }
-        }
-        if (coalesce_us_ > 0 && wake_at > wait_now) {
-          const auto budget_ns =
-              std::chrono::duration_cast<std::chrono::nanoseconds>(wake_at - wait_now).count();
-          const auto sleep_ns =
-              std::min<std::int64_t>(static_cast<std::int64_t>(coalesce_us_) * 1000, budget_ns);
-          if (sleep_ns > 0) {
-            struct timespec ts{0, static_cast<long>(sleep_ns)};
-            ::nanosleep(&ts, nullptr);
-            wait_now = Clock::now();
-            poll_delay = wake_at - wait_now;
-          }
-        }
-      }
-    } else {
-      active_streak_ = 0;
-      coalesce_us_ = 0;
-    }
-#endif
     int n = poll.wait(poll_delay);
     if (n < 0 && errno != EINTR) throw std::runtime_error("worker socket poll failed");
     if (n <= 0) {
@@ -453,20 +453,15 @@ void Worker::run() {
         } else {
           cpuRelax();
         }
+      } else {
+        coalescer_.onReady(0);
       }
-#ifdef __APPLE__
-      else {
-        last_ready_count_ = 0;
-      }
-#endif
       continue;
     }
     now = Clock::now();
     have_now = true;
     idle_since_ = Time::min();
-#ifdef __APPLE__
-    last_ready_count_ = poll.readyIndices().size();
-#endif
+    coalescer_.onReady(poll.readyIndices().size());
     for (std::size_t idx : poll.readyIndices()) {
       const short events = poll.takeRevents(idx);
       if (!events) continue;

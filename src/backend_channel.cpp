@@ -13,8 +13,8 @@
 
 namespace redis_proxy {
 
-BackendChannel::BackendChannel(Endpoint endpoint, BlockPool* pool, uint32_t* activity_counter)
-    : endpoint_(std::move(endpoint)), redis_in_(pool), activity_counter_(activity_counter) {}
+BackendChannel::BackendChannel(Endpoint endpoint, BlockPool* pool)
+    : endpoint_(std::move(endpoint)), redis_in_(pool) {}
 
 bool BackendChannel::submit(ReplySink* owner, BufferChain bytes, uint32_t command_count) {
   if (!isHealthy() || command_count == 0) return false;
@@ -198,7 +198,6 @@ void BackendChannel::readerLoop() {
     }
     last_read_at = std::chrono::steady_clock::now();
     wait_timeout_ms = config_.read_timeout_ms;
-    if (activity_counter_) ++(*activity_counter_);
     wait_before_read = !filled;
     while (isHealthy() && redis_in_.readableBytes() > 0) {
       BufferChain reply;

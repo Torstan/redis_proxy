@@ -17,7 +17,7 @@ int main() {
     chain.append(redis_proxy::BufferSlice::retain(block, 1, 3));
     RP_REQUIRE(block->refcount() == 2);
     RP_REQUIRE(chain.size() == 3);
-    std::string copied = chain.toStringForTest();
+    std::string copied = ChainToString(chain);
     RequireEqual(copied, "bcd");
 
     redis_proxy::BufferChain moved = std::move(chain);
@@ -41,7 +41,7 @@ int main() {
   redis_proxy::BufferChain left = redis_proxy::MakeBufferChain(&pool, "+PONG\r\n");
   redis_proxy::BufferChain right = redis_proxy::MakeBufferChain(&pool, ":1\r\n");
   left.appendChain(std::move(right));
-  RequireEqual(left.toStringForTest(), "+PONG\r\n:1\r\n");
+  RequireEqual(ChainToString(left), "+PONG\r\n:1\r\n");
   // Intentionally verify moved-from BufferChain leaves itself empty.
   RP_REQUIRE(right.empty());  // NOLINT(bugprone-use-after-move)
 
@@ -54,12 +54,12 @@ int main() {
       retained = abandoned.slicePrefix(8);
     }
     RP_REQUIRE(recycled.freeCountForTest() == 2);
-    RequireEqual(retained.toStringForTest(), std::string(8, 'x'));
+    RequireEqual(ChainToString(retained), std::string(8, 'x'));
     retained = {};
     RP_REQUIRE(recycled.freeCountForTest() == 3);
 
     auto large = redis_proxy::MakeBufferChain(&recycled, std::string(100, 'y'));
-    RequireEqual(large.toStringForTest(), std::string(100, 'y'));
+    RequireEqual(ChainToString(large), std::string(100, 'y'));
     auto moved = std::move(large);
     RP_REQUIRE(large.empty());  // NOLINT(bugprone-use-after-move)
     RP_REQUIRE(moved.size() == 100);
@@ -72,11 +72,11 @@ int main() {
   cached.consume(5);
   RequireEqual(cached.readableView(), "fghijklmnopqrstuvwxyz0123456789");
   auto prefix = cached.slicePrefix(15);
-  RequireEqual(prefix.toStringForTest(), "fghijklmnopqrst");
+  RequireEqual(ChainToString(prefix), "fghijklmnopqrst");
   cached.append("ABC");
   RequireEqual(cached.readableView(), "uvwxyz0123456789ABC");
   cached.clear();
-  RequireEqual(prefix.toStringForTest(), "fghijklmnopqrst");
+  RequireEqual(ChainToString(prefix), "fghijklmnopqrst");
   RP_REQUIRE(cached.readableView().empty());
 
   // Empty BufferSlice must not dereference a null block pointer.
@@ -85,7 +85,7 @@ int main() {
   RP_REQUIRE(empty_slice.empty());
   redis_proxy::BufferChain empty_chain;
   empty_chain.append(empty_slice);
-  RequireEqual(empty_chain.toStringForTest(), "");
+  RequireEqual(ChainToString(empty_chain), "");
 
   // BlockPool must bound retained free blocks to avoid permanent RSS pinning.
   {
@@ -109,7 +109,7 @@ int main() {
       RequireEqual(stream.readableView(), expected);
       if (i % 3 == 0) {
         auto sliced = stream.slicePrefix(7);
-        RequireEqual(sliced.toStringForTest(), expected.substr(0, 7));
+        RequireEqual(ChainToString(sliced), expected.substr(0, 7));
         expected.erase(0, 7);
         RequireEqual(stream.readableView(), expected);
       }
@@ -123,17 +123,17 @@ int main() {
     redis_proxy::BlockPool chain_pool(8);
     redis_proxy::BufferChain c1 = redis_proxy::MakeBufferChain(&chain_pool, "12345678abcdefghXYZ");
     RP_REQUIRE(c1.sliceCount() == 3);
-    RequireEqual(c1.toStringForTest(), "12345678abcdefghXYZ");
+    RequireEqual(ChainToString(c1), "12345678abcdefghXYZ");
     redis_proxy::BufferChain c2 = redis_proxy::MakeBufferChain(&chain_pool, "ok");
     RP_REQUIRE(c2.sliceCount() == 1);
     c2 = std::move(c1);
     RP_REQUIRE(c1.empty() && c1.sliceCount() == 0);  // NOLINT(bugprone-use-after-move)
     RP_REQUIRE(c2.sliceCount() == 3);
-    RequireEqual(c2.toStringForTest(), "12345678abcdefghXYZ");
+    RequireEqual(ChainToString(c2), "12345678abcdefghXYZ");
     redis_proxy::BufferChain c3 = redis_proxy::MakeBufferChain(&chain_pool, "a");
     c2 = std::move(c3);
     RP_REQUIRE(c2.sliceCount() == 1);
-    RequireEqual(c2.toStringForTest(), "a");
+    RequireEqual(ChainToString(c2), "a");
   }
 
   // IoBuffer reuses a single hot block in-place when refcount == 1.

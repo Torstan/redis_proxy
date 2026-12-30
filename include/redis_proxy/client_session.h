@@ -17,8 +17,8 @@ namespace redis_proxy {
 
 class ClientSession : public ReplySink {
  public:
-  ClientSession(int fd, const Config& config, CommandRules* rules, BackendPool* backend_pool,
-                BlockPool* pool, uint32_t* activity_counter = nullptr);
+  ClientSession(int fd, const Config& config, const CommandRules* rules, BackendPool* backend_pool,
+                BlockPool* pool);
 
   // Completion runs on the worker after both I/O loops exit. The callback
   // must defer destruction until control returns to the scheduler.
@@ -31,7 +31,7 @@ class ClientSession : public ReplySink {
   enum class State : std::uint8_t { kOpen, kDraining, kAborted };
   CoSocket socket_;
   Config config_;
-  CommandRules* rules_;
+  const CommandRules* rules_;
   BackendPool* backend_pool_;
   BlockPool* pool_;
   RespParser parser_;
@@ -39,7 +39,6 @@ class ClientSession : public ReplySink {
   std::deque<BufferChain> client_out_;
   std::size_t client_out_bytes_ = 0;
   std::size_t front_write_offset_ = 0;
-  uint32_t* activity_counter_ = nullptr;
   CoroutineSignal output_signal_;
   CoroutineSignal reply_signal_;
   BackendChannel* current_backend_ = nullptr;

@@ -42,7 +42,7 @@ bool ParseInt(const std::string& value, int* out) {
   const char* begin = value.data();
   const char* end = begin + value.size();
   const auto res = std::from_chars(begin, end, parsed);
-  if (res.ec != std::errc{} || res.ptr != end || parsed < 0 || parsed > 1000000) {
+  if (res.ec != std::errc{} || res.ptr != end || parsed < 0) {
     return false;
   }
   *out = parsed;
@@ -99,61 +99,13 @@ bool ParseConfigFile(const std::string& path, Config* out) {
   return true;
 }
 
-}  // namespace
-
-bool LoadConfigFile(const std::string& path, Config* out) {
-  if (!ParseConfigFile(path, out)) {
-    return false;
-  }
-  return ValidateConfig(*out);
-}
-
-bool LoadConfigFromArgs(int argc, char** argv, Config* out) {
-  Config cfg;
-  for (int i = 1; i < argc; ++i) {
-    const std::string arg = argv[i];
-    auto need_value = [&](std::string* value) -> bool {
-      if (i + 1 >= argc) {
-        return false;
-      }
-      *value = argv[++i];
-      return true;
-    };
-    std::string value;
-    if (arg == "--config") {
-      if (!need_value(&value) || !ParseConfigFile(value, &cfg)) return false;
-    } else if (arg == "--listen") {
-      if (!need_value(&value) || !Endpoint::parse(value, &cfg.listen)) {
-        return false;
-      }
-    } else if (arg == "--redis") {
-      if (!need_value(&value) || !Endpoint::parse(value, &cfg.redis)) {
-        return false;
-      }
-    } else if (arg == "--workers") {
-      if (!need_value(&value) || !ParseInt(value, &cfg.workers)) return false;
-    } else if (arg == "--backend-conns") {
-      if (!need_value(&value) || !ParseInt(value, &cfg.backend_conns_per_worker)) {
-        return false;
-      }
-    } else {
-      return false;
-    }
-  }
-  if (!ValidateConfig(cfg)) {
-    return false;
-  }
-  *out = std::move(cfg);
-  return true;
-}
-
 bool ValidateConfig(const Config& config) {
   sockaddr_in addr{};
   if (config.listen.port() == 0 || !config.listen.toSockAddr(&addr)) {
     return false;
   }
-  if (config.redis.port() == 0 || config.redis.host() == "*" || config.redis.host() == "0" ||
-      config.redis.host() == "0.0.0.0" || !config.redis.toSockAddr(&addr)) {
+  if (config.redis.port() == 0 || !config.redis.toSockAddr(&addr) ||
+      addr.sin_addr.s_addr == htonl(INADDR_ANY)) {
     return false;
   }
   if (config.workers <= 0) {
@@ -171,6 +123,41 @@ bool ValidateConfig(const Config& config) {
       config.write_timeout_ms <= 0) {
     return false;
   }
+  return true;
+}
+
+}  // namespace
+
+bool LoadConfigFromArgs(int argc, char** argv, Config* out) {
+  Config cfg;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    auto need_value = [&](std::string* value) -> bool {
+      if (i + 1 >= argc) {
+        return false;
+      }
+      *value = argv[++i];
+      return true;
+    };
+    std::string value;
+    if (arg == "--config") {
+      if (!need_value(&value) || !ParseConfigFile(value, &cfg)) return false;
+    } else if (arg == "--listen") {
+      if (!need_value(&value) || !Apply(&cfg, "listen", value)) return false;
+    } else if (arg == "--redis") {
+      if (!need_value(&value) || !Apply(&cfg, "redis", value)) return false;
+    } else if (arg == "--workers") {
+      if (!need_value(&value) || !Apply(&cfg, "workers", value)) return false;
+    } else if (arg == "--backend-conns") {
+      if (!need_value(&value) || !Apply(&cfg, "backend_conns_per_worker", value)) return false;
+    } else {
+      return false;
+    }
+  }
+  if (!ValidateConfig(cfg)) {
+    return false;
+  }
+  *out = std::move(cfg);
   return true;
 }
 

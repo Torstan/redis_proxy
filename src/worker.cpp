@@ -1,7 +1,9 @@
 #include "redis_proxy/worker.h"
 
+#if defined(__APPLE__)
 #include <algorithm>
 #include <ctime>
+#endif
 #include <memory>
 #include <utility>
 
@@ -11,18 +13,8 @@
 
 namespace redis_proxy {
 
-Worker::Worker(const Config& config, CommandRules* rules)
-    : config_(config),
-      rules_(rules),
-      pool_(32 * 1024),
-      backend_pool_(config, &pool_,
-#if defined(__APPLE__)
-                    &tick_io_events_
-#else
-                    nullptr
-#endif
-      ) {
-}
+Worker::Worker(const Config& config, const CommandRules* rules)
+    : config_(config), rules_(rules), pool_(32 * 1024), backend_pool_(config, &pool_) {}
 
 Worker::~Worker() = default;
 
@@ -54,13 +46,7 @@ void Worker::reapFds() {
   while (!fds.empty()) {
     int fd = fds.front();
     fds.pop_front();
-    auto session = std::make_unique<ClientSession>(fd, config_, rules_, &backend_pool_, &pool_,
-#if defined(__APPLE__)
-                                                   &tick_io_events_
-#else
-                                                   nullptr
-#endif
-    );
+    auto session = std::make_unique<ClientSession>(fd, config_, rules_, &backend_pool_, &pool_);
     auto* ptr = session.get();
     sessions_.emplace(ptr, std::move(session));
     ptr->start([this](ClientSession* finished) {
@@ -84,7 +70,7 @@ int Worker::onLoopTick(void* arg) {
 }
 
 void Worker::maybeCoalesce() {
-  const uint32_t events = std::exchange(tick_io_events_, 0);
+  const uint32_t events = CoSocket::takeThreadReadEvents();
   if (config_.workers <= 1 || sessions_.size() < 4 || events == 0) {
     active_streak_ = 0;
     coalesce_us_ = 0;

@@ -157,19 +157,6 @@ const BufferSlice& BufferChain::sliceAt(std::size_t index) const {
   return index < kInlineSlices ? inline_[index] : overflow_[index - kInlineSlices];
 }
 
-std::string BufferChain::toStringForTest() const {
-  std::string out;
-  out.reserve(total_);
-  const std::size_t count = sliceCount();
-  for (std::size_t i = 0; i < count; ++i) {
-    const auto& slice = sliceAt(i);
-    if (!slice.empty()) {
-      out.append(slice.data(), slice.size());
-    }
-  }
-  return out;
-}
-
 BlockPool::BlockPool(std::size_t block_size, std::size_t max_free_blocks)
     : block_size_(block_size), max_free_blocks_(max_free_blocks) {
   free_.reserve(max_free_blocks_);

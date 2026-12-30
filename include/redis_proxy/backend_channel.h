@@ -25,7 +25,7 @@ class ReplySink {
 // must outlive its tasks: stop(), then wait for isStopped() before destruction.
 class BackendChannel {
  public:
-  BackendChannel(Endpoint endpoint, BlockPool* pool, uint32_t* activity_counter = nullptr);
+  BackendChannel(Endpoint endpoint, BlockPool* pool);
 
   // Does not yield or call the owner. Rejected bytes are discarded.
   bool submit(ReplySink* owner, BufferChain bytes, uint32_t command_count);
@@ -60,7 +60,6 @@ class BackendChannel {
   bool stop_requested_ = false;
   bool reader_done_ = true;
   std::size_t queued_commands_ = 0;
-  uint32_t* activity_counter_ = nullptr;
   Config config_;
 
   Status connectOnce();

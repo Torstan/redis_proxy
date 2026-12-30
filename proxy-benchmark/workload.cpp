@@ -1,5 +1,7 @@
 #include "workload.h"
 
+#include <netinet/in.h>
+
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -7,8 +9,6 @@
 #include <ostream>
 #include <random>
 #include <utility>
-
-#include "redis/resp.h"
 
 namespace benchmark {
 namespace {
@@ -118,36 +118,37 @@ bool tokenizeCommand(std::string_view input, std::vector<std::string>& tokens, s
 
 bool parsePlaceholderSpec(std::string_view spec, const Options& o, CustomPlaceholder& out,
                           std::string& error) {
+  auto invalid = [&]() {
+    return fail(error, "invalid placeholder __" + std::string(spec) + "__ in --cmd");
+  };
+
   auto parseRandIntArgs = [&](std::string_view rest) -> bool {
     out.kind = CustomPlaceholder::Kind::RandInt;
     out.length = o.rand_int_length;
     out.start = 0;
     out.count = o.rand_int_count;
     if (!rest.empty()) {
-      if (rest.front() != ':') return false;
+      if (rest.front() != ':') return invalid();
       rest.remove_prefix(1);
       const auto colon = rest.find(':');
       if (colon == std::string_view::npos) {
-        if (!number(rest, out.count)) return false;
+        if (!number(rest, out.count)) return invalid();
       } else {
         if (!number(rest.substr(0, colon), out.start, true) ||
             !number(rest.substr(colon + 1), out.count)) {
-          return false;
+          return invalid();
         }
       }
     }
     if (out.length > kMaxFrameBytes) {
-      error = "rand_int length exceeds maximum frame size";
-      return false;
+      return fail(error, "rand_int length exceeds maximum frame size");
     }
     if (out.start > std::numeric_limits<std::size_t>::max() - (out.count - 1)) {
-      error = "rand_int range overflows size_t";
-      return false;
+      return fail(error, "rand_int range overflows size_t");
     }
     const std::size_t max_val = out.start + (out.count - 1);
     if (out.length < sizeof(std::size_t) && max_val >= (std::size_t{1} << (8 * out.length))) {
-      error = "rand_int range exceeds --rand_int_length capacity";
-      return false;
+      return fail(error, "rand_int range exceeds --rand_int_length capacity");
     }
     out.decimal_count = computeDecimalCount(max_val, out.length);
     return true;
@@ -157,28 +158,21 @@ bool parsePlaceholderSpec(std::string_view spec, const Options& o, CustomPlaceho
     out.kind = CustomPlaceholder::Kind::RandStr;
     out.length = o.rand_str_length;
     if (!rest.empty()) {
-      if (rest.front() != ':') return false;
+      if (rest.front() != ':') return invalid();
       rest.remove_prefix(1);
-      if (!number(rest, out.length, true)) return false;
+      if (!number(rest, out.length, true)) return invalid();
     }
     if (out.length > kMaxFrameBytes) {
-      error = "rand_str length exceeds maximum frame size";
-      return false;
+      return fail(error, "rand_str length exceeds maximum frame size");
     }
     return true;
   };
 
   for (std::string_view prefix : {"rand__int", "rand_int"}) {
-    if (spec == prefix || (spec.size() > prefix.size() && spec.substr(0, prefix.size()) == prefix &&
-                           spec[prefix.size()] == ':')) {
-      return parseRandIntArgs(spec.substr(prefix.size()));
-    }
+    if (spec.rfind(prefix, 0) == 0) return parseRandIntArgs(spec.substr(prefix.size()));
   }
   for (std::string_view prefix : {"rand_str", "rand__str"}) {
-    if (spec == prefix || (spec.size() > prefix.size() && spec.substr(0, prefix.size()) == prefix &&
-                           spec[prefix.size()] == ':')) {
-      return parseRandStrArgs(spec.substr(prefix.size()));
-    }
+    if (spec.rfind(prefix, 0) == 0) return parseRandStrArgs(spec.substr(prefix.size()));
   }
   return false;
 }
@@ -189,10 +183,9 @@ bool buildCustomTemplate(const Options& o, std::string& head,
   std::vector<std::string> tokens;
   if (!tokenizeCommand(o.cmd_template, tokens, error)) return false;
 
-  head.clear();
+  head = "*" + std::to_string(tokens.size()) + "\r\n";
   placeholders.clear();
   max_str_len = 0;
-  redis::PackArrayHeader(tokens.size(), &head);
 
   for (const std::string& tok : tokens) {
     std::string expanded;
@@ -234,9 +227,6 @@ bool buildCustomTemplate(const Options& o, std::string& head,
         pos = end_marker + 2;
       } else if (!spec_error.empty()) {
         return fail(error, std::move(spec_error));
-      } else if (spec.rfind("rand__int", 0) == 0 || spec.rfind("rand_int", 0) == 0 ||
-                 spec.rfind("rand_str", 0) == 0 || spec.rfind("rand__str", 0) == 0) {
-        return fail(error, "invalid placeholder __" + std::string(spec) + "__ in --cmd");
       } else {
         const std::size_t literal_len = open + 2 - pos;
         if (!hasRoom(literal_len)) return fail(error, "compiled --cmd frame exceeds maximum size");
@@ -296,8 +286,8 @@ bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
     bool ok = true;
     if (arg == "--server") {
       sockaddr_in address{};
-      ok = conn_util::Endpoint::parse(std::string(value), &o.server) && o.server.host() != "*" &&
-           o.server.host() != "0" && o.server.host() != "0.0.0.0" && o.server.toSockAddr(&address);
+      ok = conn_util::Endpoint::parse(std::string(value), &o.server) &&
+           o.server.toSockAddr(&address) && address.sin_addr.s_addr != htonl(INADDR_ANY);
     } else if (arg == "--cmd") {
       o.cmd_template = std::string(value);
       cmd_given = true;
