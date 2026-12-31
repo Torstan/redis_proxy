@@ -693,7 +693,7 @@
                 <text class="title" x="390" y="275">ClientSession（核心）↗</text>
                 <text class="sub" x="390" y="295">每连接读/写双协程 · 严格单连接 FIFO</text>
                 <text class="sub" x="390" y="313">O(1) 扫描请求 · 白名单校验 · 批提交</text>
-                <text class="sub" x="390" y="331">持 client_in_ 与 client_out_（待写 ≤64 MiB）</text>
+                <text class="sub" x="390" y="331">持 client_in_ 与 client_out_（待写+在途 ≤64 MiB）</text>
                 <text class="badge-txt" x="390" y="350">无在途且输出空闲 → D011 直写快路径</text>
               </a>
 
@@ -946,7 +946,7 @@
             <!-- D011 fast-path highlight band -->
             <g id="seq-d011-band">
               <rect x="24" y="218" width="1052" height="68" rx="6" fill="var(--accent-soft)" stroke="var(--accent-border)" stroke-dasharray="5 3" stroke-width="1.2"/>
-              <text class="badge-txt" x="36" y="235">D011 直写快路径（仍在 BackendChannel::readerLoop 回调中执行）：state_==State::kOpen &amp;&amp; pending_replies_==0 &amp;&amp; client_out_.empty() &amp;&amp; client_out_bytes_==0</text>
+              <text class="badge-txt" x="36" y="235">D011 直写快路径（仍在 BackendChannel::readerLoop 回调中执行）：state_==kOpen &amp;&amp; pending_replies_==0 &amp;&amp; !writer_active_ &amp;&amp; client_out_.empty()</text>
             </g>
 
             <!-- Sequence Steps -->
@@ -974,7 +974,7 @@
 
               <!-- 6 -->
               <path class="edge" d="M367 316 H631"/>
-              <text class="label" x="499" y="307" text-anchor="middle">⑥ 读协程恢复执行 → enqueueOutput(-ERR) + output_signal_.notify()</text>
+              <text class="label" x="499" y="307" text-anchor="middle">⑥ 读协程恢复执行 → enqueueError(-ERR) + output_signal_.notify()</text>
 
               <!-- 7 -->
               <path class="edge" d="M367 350 H924"/>
@@ -982,7 +982,7 @@
 
               <!-- 8 -->
               <path class="reply-edge" d="M930 384 H643"/>
-              <text class="label-accent" x="786" y="375" text-anchor="middle">⑧ 末条 PONG 回调入队 client_out_（输出非空/写忙不走直写）</text>
+              <text class="label-accent" x="786" y="375" text-anchor="middle">⑧ 末条 PONG 回调入队 client_out_（输出非空/writer_active_ 不走直写）</text>
 
               <!-- 9 -->
               <path class="reply-edge" d="M637 418 H114"/>
@@ -990,7 +990,7 @@
             </g>
           </svg>
         </div>
-        <figcaption><span class="fignum">图 3a</span><code>ClientSession</code> 读写协程与 <code>onBackendReply</code> 协作时序。<code>client_out_bytes_ == 0</code> 保证 <code>writerLoop</code> 当前无在途部分写，从结构上杜绝 D011 直写竞态（已由 TLA+ <code>Inv_DirectWriteExclusion</code> 穷举验证）。</figcaption>
+        <figcaption><span class="fignum">图 3a</span><code>ClientSession</code> 读写协程与 <code>onBackendReply</code> 协作时序。显式 <code>writer_active_</code> 互斥守卫与 <code>client_out_bytes_ + in_flight_out_bytes_</code> 守恒从结构上杜绝 D011 直写竞态（已由 TLA+ <code>Inv_DirectWriteExclusion</code> 穷举验证）。</figcaption>
       </figure>
 
       <figure>
@@ -1353,7 +1353,7 @@
               <text class="title-sm" x="358" y="310">Connection × C/T + Workload（线程私有状态）</text>
               <text class="sub" x="358" y="330">Connection 持 PollSet::Slot；Worker 维护 idle_ring_ + 懒扫描 + frame_heads_</text>
               <text class="sub" x="358" y="349">Workload：编译 ≤64 MiB 帧；无占位符零拷贝，有占位符 64 位种子原地替换</text>
-              <text class="sub" x="358" y="368">回复：单一 O(1) consumeReply 流式消费（含大数组），顶层 - 计 reply_errors</text>
+              <text class="sub" x="358" y="368">回复：独立 RespReplyStream 以 O(1) 内存流式消费（含大数组），顶层 - 计 reply_errors</text>
             </g>
 
             <!-- Targets Column -->
@@ -1379,6 +1379,7 @@
         <a href="proxy-benchmark/main.cpp">main.cpp</a>
         <a href="proxy-benchmark/worker.cpp">worker.cpp</a>
         <a href="proxy-benchmark/connection.cpp">connection.cpp</a>
+        <a href="proxy-benchmark/reply_stream.cpp">reply_stream.cpp</a>
         <a href="proxy-benchmark/poll_set.cpp">poll_set.cpp</a>
         <a href="proxy-benchmark/wait_pacer.cpp">wait_pacer.cpp</a>
         <a href="proxy-benchmark/workload.cpp">workload.cpp</a>
@@ -1461,7 +1462,7 @@
       <div class="notes">
         <div class="note-card">
           <h3>离线形式化验证（formal/）</h3>
-          <p>零生产入侵的轻量 TLA+ 状态机模型（<code>ProxySessionChannel.tla</code>，<code>make verify-formal</code>）在 3 组有限配置下穷举验证 8 条安全性不变式（严格 FIFO、单通道亲和、<code>queued_commands_</code> 守恒、线序对齐、D011 互斥与 <code>client_out_bytes_</code> 守恒、退出无悬空指针、<code>drain</code> 不丢回复、无空闲误杀超时）与 2 条活性属性，并配 4 组变异负例（<code>make verify-formal-mutate</code>）。</p>
+          <p>零生产入侵的轻量 TLA+ 状态机模型（<code>ProxySessionChannel.tla</code>，<code>make verify-formal</code>）在 3 组有限配置下穷举验证 8 条安全性不变式（严格 FIFO、单通道亲和、<code>queued_commands_</code> 守恒、线序对齐、D011 互斥与输出总字节守恒、退出无悬空指针、<code>drain</code> 不丢回复、无空闲误杀超时）与 2 条活性属性，并配 4 组变异负例（<code>make verify-formal-mutate</code>）。</p>
         </div>
         <div class="note-card">
           <h3>明确的非目标与架构边界</h3>

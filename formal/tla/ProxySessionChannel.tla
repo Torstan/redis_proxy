@@ -339,7 +339,7 @@ ChannelDispatchReply(c, directMode) ==
            baseSr  == [r EXCEPT !.pending  = newPend,
                                 !.backend  = IF newPend = 0 THEN NoCh ELSE @,
                                 !.replySig = IF newPend = 0 THEN TRUE ELSE @]
-           \* D011 fast-path guard (src/client_session.cpp:178-179)
+           \* D011 fast-path guard (ClientSession::onBackendReply: !writer_active_ && client_out_.empty())
            canFast == r.state = "Open" /\ newPend = 0 /\ r.outQ = <<>> /\ r.outBytes = 0
            raced   == r.wInFlight # <<>>
        IN

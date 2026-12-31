@@ -90,9 +90,7 @@ void ClientSession::readerLoop() {
         reply_signal_.wait();
       }
       if (state_ != State::kOpen) break;
-      std::string encoded;
-      redis::PackError(error, &encoded);
-      if (!enqueueOutput(MakeBufferChain(pool_, encoded))) break;
+      if (!enqueueError(error)) break;
       continue;
     }
     if (ps == ParseStatus::kOk && client_in_.readableBytes() != 0) {
@@ -118,10 +116,9 @@ void ClientSession::writerLoop() {
     if (client_out_.empty()) {
       if (state_ == State::kDraining && pending_replies_ == 0) {
         if (final_error_.empty()) break;
-        std::string encoded;
-        redis::PackError(final_error_, &encoded);
+        const std::string err = std::move(final_error_);
         final_error_.clear();
-        if (!enqueueOutput(MakeBufferChain(pool_, encoded))) break;
+        if (!enqueueError(err)) break;
       } else {
         output_signal_.wait();
         continue;
@@ -136,19 +133,28 @@ void ClientSession::writerLoop() {
       client_out_.pop_front();
     }
     const std::size_t batch_bytes = reply.size() - start_offset;
-    if (!socket_.writeRemaining(reply, start_offset, config_.write_timeout_ms).ok()) {
+    client_out_bytes_ -= batch_bytes;
+    in_flight_out_bytes_ = batch_bytes;
+    writer_active_ = true;
+    const Status st = socket_.writeRemaining(reply, start_offset, config_.write_timeout_ms);
+    writer_active_ = false;
+    in_flight_out_bytes_ = 0;
+    if (!st.ok()) {
       abort();
       break;
     }
-    if (state_ == State::kAborted) break;
-    client_out_bytes_ -= batch_bytes;
   }
+}
+
+bool ClientSession::canFitOutput(std::size_t bytes) const noexcept {
+  const std::size_t used = client_out_bytes_ + in_flight_out_bytes_;
+  return bytes <= config_.max_client_output_bytes &&
+         used <= config_.max_client_output_bytes - bytes;
 }
 
 bool ClientSession::enqueueOutput(BufferChain bytes) {
   if (state_ == State::kAborted) return false;
-  if (bytes.size() > config_.max_client_output_bytes ||
-      client_out_bytes_ > config_.max_client_output_bytes - bytes.size()) {
+  if (!canFitOutput(bytes.size())) {
     abort();
     return false;
   }
@@ -158,6 +164,12 @@ bool ClientSession::enqueueOutput(BufferChain bytes) {
   return true;
 }
 
+bool ClientSession::enqueueError(std::string_view error) {
+  std::string encoded;
+  redis::PackError(error, &encoded);
+  return enqueueOutput(MakeBufferChain(pool_, encoded));
+}
+
 void ClientSession::onBackendReply(BufferChain reply) {
   --pending_replies_;
   if (pending_replies_ == 0) {
@@ -165,18 +177,15 @@ void ClientSession::onBackendReply(BufferChain reply) {
     reply_signal_.notify();
   }
   // Fast path: when no further pipelined replies are in flight and writerLoop
-  // is idle (client_out_bytes_ == 0 guarantees no in-progress partial write),
-  // write directly without waking writerLoop.
-  if (state_ == State::kOpen && pending_replies_ == 0 && client_out_.empty() &&
-      client_out_bytes_ == 0) {
-    if (reply.size() > config_.max_client_output_bytes) {
+  // is idle (!writer_active_ && client_out_.empty()), write directly without waking writerLoop.
+  if (state_ == State::kOpen && pending_replies_ == 0 && !writer_active_ && client_out_.empty()) {
+    if (!canFitOutput(reply.size())) {
       abort();
       return;
     }
     const BufferChain* chain = &reply;
     std::size_t written = 0;
-    Status st = socket_.tryWrite(&chain, 1, &written);
-    if (!st.ok()) {
+    if (!socket_.tryWrite(&chain, 1, &written).ok()) {
       abort();
       return;
     }
@@ -208,6 +217,7 @@ void ClientSession::abort() {
   pending_replies_ = 0;
   client_out_.clear();
   client_out_bytes_ = 0;
+  in_flight_out_bytes_ = 0;
   front_write_offset_ = 0;
   socket_.shutdown();
   output_signal_.notify();

@@ -116,17 +116,19 @@ bool tokenizeCommand(std::string_view input, std::vector<std::string>& tokens, s
   return true;
 }
 
-bool parsePlaceholderSpec(std::string_view spec, const Options& o, CustomPlaceholder& out,
-                          std::string& error) {
+}  // namespace
+
+bool Workload::parsePlaceholderSpec(std::string_view spec, const Options& options, Placeholder& out,
+                                    std::string& error) {
   auto invalid = [&]() {
     return fail(error, "invalid placeholder __" + std::string(spec) + "__ in --cmd");
   };
 
   auto parseRandIntArgs = [&](std::string_view rest) -> bool {
-    out.kind = CustomPlaceholder::Kind::RandInt;
-    out.length = o.rand_int_length;
+    out.kind = Placeholder::Kind::RandInt;
+    out.length = options.rand_int_length;
     out.start = 0;
-    out.count = o.rand_int_count;
+    out.count = options.rand_int_count;
     if (!rest.empty()) {
       if (rest.front() != ':') return invalid();
       rest.remove_prefix(1);
@@ -155,8 +157,8 @@ bool parsePlaceholderSpec(std::string_view spec, const Options& o, CustomPlaceho
   };
 
   auto parseRandStrArgs = [&](std::string_view rest) -> bool {
-    out.kind = CustomPlaceholder::Kind::RandStr;
-    out.length = o.rand_str_length;
+    out.kind = Placeholder::Kind::RandStr;
+    out.length = options.rand_str_length;
     if (!rest.empty()) {
       if (rest.front() != ':') return invalid();
       rest.remove_prefix(1);
@@ -177,19 +179,18 @@ bool parsePlaceholderSpec(std::string_view spec, const Options& o, CustomPlaceho
   return false;
 }
 
-bool buildCustomTemplate(const Options& o, std::string& head,
-                         std::vector<CustomPlaceholder>& placeholders, std::size_t& max_str_len,
-                         std::string& error) {
+bool Workload::buildCustomTemplate(const Options& options, std::size_t& max_str_len,
+                                   std::string& error) {
   std::vector<std::string> tokens;
-  if (!tokenizeCommand(o.cmd_template, tokens, error)) return false;
+  if (!tokenizeCommand(options.cmd_template, tokens, error)) return false;
 
-  head = "*" + std::to_string(tokens.size()) + "\r\n";
-  placeholders.clear();
+  head_ = "*" + std::to_string(tokens.size()) + "\r\n";
+  placeholders_.clear();
   max_str_len = 0;
 
   for (const std::string& tok : tokens) {
     std::string expanded;
-    std::vector<CustomPlaceholder> local;
+    std::vector<Placeholder> local;
     std::size_t pos = 0;
     auto hasRoom = [&](std::size_t n) { return n <= kMaxFrameBytes - expanded.size(); };
     while (pos < tok.size()) {
@@ -210,17 +211,17 @@ bool buildCustomTemplate(const Options& o, std::string& head,
         if (next_close != std::string::npos) end_marker = next_close;
       }
       const std::string_view spec(tok.data() + open + 2, end_marker - (open + 2));
-      CustomPlaceholder ph;
+      Placeholder ph;
       std::string spec_error;
-      if (parsePlaceholderSpec(spec, o, ph, spec_error)) {
+      if (parsePlaceholderSpec(spec, options, ph, spec_error)) {
         const std::size_t literal_len = open - pos;
         if (!hasRoom(literal_len) || ph.length > kMaxFrameBytes - expanded.size() - literal_len) {
           return fail(error, "compiled --cmd frame exceeds maximum size");
         }
         expanded.append(tok.data() + pos, literal_len);
         ph.offset = expanded.size();
-        expanded.append(ph.length, ph.kind == CustomPlaceholder::Kind::RandInt ? '0' : 'a');
-        if (ph.kind == CustomPlaceholder::Kind::RandStr) {
+        expanded.append(ph.length, ph.kind == Placeholder::Kind::RandInt ? '0' : 'a');
+        if (ph.kind == Placeholder::Kind::RandStr) {
           max_str_len = std::max(max_str_len, ph.length);
         }
         local.push_back(ph);
@@ -235,23 +236,21 @@ bool buildCustomTemplate(const Options& o, std::string& head,
       }
     }
     const std::string bulk_header = "$" + std::to_string(expanded.size()) + "\r\n";
-    if (bulk_header.size() + 2 > kMaxFrameBytes - head.size() ||
-        expanded.size() > kMaxFrameBytes - head.size() - bulk_header.size() - 2) {
+    if (bulk_header.size() + 2 > kMaxFrameBytes - head_.size() ||
+        expanded.size() > kMaxFrameBytes - head_.size() - bulk_header.size() - 2) {
       return fail(error, "compiled --cmd frame exceeds maximum size");
     }
-    head += bulk_header;
-    const std::size_t payload_start = head.size();
-    head += expanded;
-    head += "\r\n";
+    head_ += bulk_header;
+    const std::size_t payload_start = head_.size();
+    head_ += expanded;
+    head_ += "\r\n";
     for (auto& ph : local) {
       ph.offset += payload_start;
-      placeholders.push_back(ph);
+      placeholders_.push_back(ph);
     }
   }
   return true;
 }
-
-}  // namespace
 
 bool parseOptions(int argc, char** argv, Options& options, std::string& error) {
   Options o;
@@ -353,7 +352,7 @@ std::string_view Workload::frame(std::size_t seed, std::string& scratch) const {
   for (const auto& p : placeholders_) {
     const std::uint64_t r = splitMix64(state);
     char* dst = scratch.data() + p.offset;
-    if (p.kind == CustomPlaceholder::Kind::RandInt) {
+    if (p.kind == Placeholder::Kind::RandInt) {
       const std::size_t val = p.start + static_cast<std::size_t>(r % p.count);
       std::memset(dst, '0', p.length);
       encodeIdInto(dst, p.length, p.decimal_count, val);
@@ -367,7 +366,7 @@ std::string_view Workload::frame(std::size_t seed, std::string& scratch) const {
 
 bool Workload::compile(const Options& options, std::string& error) {
   std::size_t max_str_len = 0;
-  if (!buildCustomTemplate(options, head_, placeholders_, max_str_len, error)) {
+  if (!buildCustomTemplate(options, max_str_len, error)) {
     return false;
   }
   value_pool_.clear();

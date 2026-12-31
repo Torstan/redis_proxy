@@ -11,6 +11,7 @@
 
 #include "metrics.h"
 #include "poll_set.h"
+#include "reply_stream.h"
 #include "workload.h"
 
 namespace benchmark {
@@ -61,10 +62,7 @@ class Connection {
   std::size_t outstanding_ = 0;
   std::size_t partial_seed_ = 0;
   std::size_t partial_offset_ = 0;
-  std::uint64_t reply_items_left_ = 0;
-  std::uint64_t reply_bulk_left_ = 0;
-  bool reply_error_ = false;
-  std::string incomplete_reply_;
+  RespReplyStream reply_stream_;
 
   short events() const noexcept;
   void syncPoll();

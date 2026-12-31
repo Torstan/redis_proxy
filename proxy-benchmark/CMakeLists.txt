@@ -3,6 +3,7 @@ add_executable(proxy-benchmark
   worker.cpp
   connection.cpp
   poll_set.cpp
+  reply_stream.cpp
   wait_pacer.cpp
   workload.cpp
   metrics.cpp)
@@ -24,6 +25,12 @@ if(REDIS_PROXY_BUILD_TESTS)
   target_include_directories(benchmark_io_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tests)
   add_test(NAME benchmark_io_test COMMAND benchmark_io_test)
+
+  add_executable(benchmark_protocol_test tests/protocol_test.cpp reply_stream.cpp workload.cpp)
+  target_link_libraries(benchmark_protocol_test PRIVATE cpp_util_conn_util redis_proxy_warnings)
+  target_include_directories(benchmark_protocol_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tests)
+  add_test(NAME benchmark_protocol_test COMMAND benchmark_protocol_test)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

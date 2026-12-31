@@ -11,16 +11,6 @@
 
 namespace benchmark {
 
-struct CustomPlaceholder {
-  enum class Kind : std::uint8_t { RandInt, RandStr };
-  Kind kind = Kind::RandInt;
-  std::size_t offset = 0;
-  std::size_t length = 0;
-  std::size_t start = 0;
-  std::size_t count = 1;
-  std::size_t decimal_count = 0;
-};
-
 struct Options {
   conn_util::Endpoint server;
   std::string cmd_template;
@@ -52,9 +42,23 @@ class Workload {
   std::string_view frame(std::size_t seed, std::string& scratch) const;
 
  private:
+  struct Placeholder {
+    enum class Kind : std::uint8_t { RandInt, RandStr };
+    Kind kind = Kind::RandInt;
+    std::size_t offset = 0;
+    std::size_t length = 0;
+    std::size_t start = 0;
+    std::size_t count = 1;
+    std::size_t decimal_count = 0;
+  };
+
+  static bool parsePlaceholderSpec(std::string_view spec, const Options& options, Placeholder& out,
+                                   std::string& error);
+  bool buildCustomTemplate(const Options& options, std::size_t& max_str_len, std::string& error);
+
   std::string head_;
   std::string value_pool_;
-  std::vector<CustomPlaceholder> placeholders_;
+  std::vector<Placeholder> placeholders_;
 };
 
 }  // namespace benchmark

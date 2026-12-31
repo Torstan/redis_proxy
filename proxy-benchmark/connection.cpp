@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <charconv>
 #include <climits>
 #include <limits>
 
@@ -18,81 +17,12 @@ namespace {
 
 constexpr std::size_t kBatchFrames = std::min<std::size_t>(128, IOV_MAX);
 constexpr std::size_t kIoBudget = 256 * 1024;
-constexpr std::size_t kHeaderLimit = 64 * 1024;
-
-enum class ParseStatus : std::uint8_t { kOk, kNeedMore, kError };
 
 bool hasEvent(short revents, int mask) noexcept {
   return (static_cast<unsigned>(revents) & static_cast<unsigned>(mask)) != 0;
 }
 
 bool wouldBlock() noexcept { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
-
-// Stream-consume any valid RESP2 reply in O(1) memory across recv boundaries.
-// Top-level header parsing leaves items_left/bulk_left at 0 until complete so
-// split top-level headers (e.g. "*2\r" + "\n...") resume cleanly.
-ParseStatus consumeReply(std::string_view& bytes, std::uint64_t& items_left,
-                         std::uint64_t& bulk_left, bool& is_error) {
-  do {
-    if (bulk_left > 0) {
-      const std::size_t n = std::min<std::uint64_t>(bytes.size(), bulk_left);
-      if (n == 0) return ParseStatus::kNeedMore;
-      if (bulk_left >= 2 && bulk_left - 2 < n && bytes[bulk_left - 2] != '\r')
-        return ParseStatus::kError;
-      if (n == bulk_left && bytes[n - 1] != '\n') return ParseStatus::kError;
-      bytes.remove_prefix(n);
-      bulk_left -= n;
-      if (bulk_left > 0) return ParseStatus::kNeedMore;
-      continue;
-    }
-    if (bytes.empty()) return ParseStatus::kNeedMore;
-    const auto lf = bytes.find('\n');
-    if (lf == bytes.npos)
-      return bytes.size() < kHeaderLimit ? ParseStatus::kNeedMore : ParseStatus::kError;
-    if (lf < 2 || lf >= kHeaderLimit || bytes[lf - 1] != '\r') return ParseStatus::kError;
-
-    const bool top_level = (items_left == 0);
-    const char prefix = bytes[0];
-    const char* begin = bytes.data() + 1;
-    const char* end = bytes.data() + lf - 1;
-    if (prefix == '+' || prefix == '-') {
-      if (top_level) is_error = (prefix == '-');
-      bytes.remove_prefix(lf + 1);
-      if (!top_level) --items_left;
-    } else if (prefix == ':') {
-      std::int64_t value = 0;
-      const auto parsed = std::from_chars(begin, end, value);
-      if (parsed.ec != std::errc{} || parsed.ptr != end) return ParseStatus::kError;
-      if (top_level) is_error = false;
-      bytes.remove_prefix(lf + 1);
-      if (!top_level) --items_left;
-    } else if (prefix == '$') {
-      std::int64_t len = 0;
-      const auto parsed = std::from_chars(begin, end, len);
-      if (parsed.ec != std::errc{} || parsed.ptr != end || len < -1) return ParseStatus::kError;
-      if (top_level) is_error = false;
-      bytes.remove_prefix(lf + 1);
-      if (!top_level) --items_left;
-      if (len >= 0) bulk_left = static_cast<std::uint64_t>(len) + 2;
-    } else if (prefix == '*') {
-      std::int64_t count = 0;
-      const auto parsed = std::from_chars(begin, end, count);
-      if (parsed.ec != std::errc{} || parsed.ptr != end || count < -1) return ParseStatus::kError;
-      if (top_level) is_error = false;
-      bytes.remove_prefix(lf + 1);
-      if (!top_level) --items_left;
-      if (count > 0) {
-        const auto add = static_cast<std::uint64_t>(count);
-        if (add > std::numeric_limits<std::uint64_t>::max() - items_left)
-          return ParseStatus::kError;
-        items_left += add;
-      }
-    } else {
-      return ParseStatus::kError;
-    }
-  } while (bulk_left > 0 || items_left > 0);
-  return ParseStatus::kOk;
-}
 
 }  // namespace
 
@@ -161,10 +91,7 @@ void Connection::close(Time now, Timeline& stats) {
   starts_.clear();
   outstanding_ = 0;
   partial_offset_ = 0;
-  reply_items_left_ = 0;
-  reply_bulk_left_ = 0;
-  reply_error_ = false;
-  incomplete_reply_.clear();
+  reply_stream_.reset();
   write_blocked_ = false;
   connecting_ = false;
   connect_timer_ = now + std::chrono::milliseconds(100);
@@ -271,19 +198,11 @@ void Connection::finishPartial(Time now, Timeline& stats, std::string& partial_s
 }
 
 bool Connection::parseReplies(std::string_view bytes, Time now, Timeline& stats) {
-  const bool buffered = !incomplete_reply_.empty();
-  if (buffered) {
-    incomplete_reply_.append(bytes.data(), bytes.size());
-    bytes = incomplete_reply_;
-  }
-  while (!bytes.empty()) {
-    if (outstanding_ <= (partial_offset_ != 0)) return false;
-    const ParseStatus status =
-        consumeReply(bytes, reply_items_left_, reply_bulk_left_, reply_error_);
-    if (status == ParseStatus::kNeedMore) break;
-    if (status != ParseStatus::kOk) return false;
+  const std::size_t reserved = partial_offset_ != 0 ? 1 : 0;
+  const std::size_t allowed = outstanding_ > reserved ? outstanding_ - reserved : 0;
+  return reply_stream_.consume(bytes, allowed, [this, now, &stats](bool is_error) {
     if (expired(now)) return false;
-    stats.finish(now, front_start_.at, reply_error_ ? Outcome::ReplyError : Outcome::Success);
+    stats.finish(now, front_start_.at, is_error ? Outcome::ReplyError : Outcome::Success);
     if (--front_start_.count == 0) {
       if (!starts_.empty()) {
         front_start_ = starts_.front();
@@ -293,12 +212,8 @@ bool Connection::parseReplies(std::string_view bytes, Time now, Timeline& stats)
       }
     }
     --outstanding_;
-  }
-  if (buffered)
-    incomplete_reply_.erase(0, incomplete_reply_.size() - bytes.size());
-  else if (!bytes.empty())
-    incomplete_reply_.assign(bytes.data(), bytes.size());
-  return true;
+    return true;
+  });
 }
 
 void Connection::readReplies(short revents, Time now, Timeline& stats) {

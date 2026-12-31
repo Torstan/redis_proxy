@@ -206,6 +206,42 @@ int main() {
       WaitUntil([&] { return partial_finished; });
     }
 
+    // While writerLoop is blocked in-flight (queue empty, writer_active_ == true),
+    // in-flight bytes must still count toward max_client_output_bytes when a
+    // subsequent reply arrives (direct-write exclusion is also verified by TLA+ TLA-M1).
+    {
+      int inflight_fds[2];
+      RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, inflight_fds) == 0);
+      conn_util::SetNonBlocking(inflight_fds[0]);
+      conn_util::SetNonBlocking(inflight_fds[1]);
+      int tiny_buf = 1024;
+      setsockopt(inflight_fds[0], SOL_SOCKET, SO_SNDBUF, &tiny_buf, sizeof(tiny_buf));
+      setsockopt(inflight_fds[1], SOL_SOCKET, SO_RCVBUF, &tiny_buf, sizeof(tiny_buf));
+      Config inflight_cfg = cfg;
+      inflight_cfg.max_client_output_bytes = 200 * 1024;
+      inflight_cfg.max_pipeline_commands_per_read = 4;
+      bool inflight_finished = false;
+      ClientSession inflight_session(inflight_fds[0], inflight_cfg, &rules, &backends, &pool);
+      inflight_session.start([&](ClientSession*) { inflight_finished = true; });
+      CoSocket inflight_client(inflight_fds[1]);
+      RP_REQUIRE(inflight_client.writeAll(MakeBufferChain(&pool, ping), 2000).ok());
+      ReadBytes(&backend, &backend_input, ping.size());
+      const std::string first_reply = "$150000\r\n" + std::string(150000, 'a') + "\r\n";
+      RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, first_reply), 2000).ok());
+      WaitUntil([&] { return backends.channelForTest(0)->queuedCommandCount() == 0; });
+      // Let writerLoop pop the first reply and block in writeRemaining.
+      co::co_poll(nullptr, 0, 5);
+      RP_REQUIRE(!inflight_finished);
+      RP_REQUIRE(inflight_client.writeAll(MakeBufferChain(&pool, ping), 2000).ok());
+      ReadBytes(&backend, &backend_input, ping.size());
+      // Alone 100 KB fits in 200 KB, but combined with the in-flight ~149 KB it overflows.
+      const std::string second_reply = "$100000\r\n" + std::string(100000, 'b') + "\r\n";
+      RP_REQUIRE(backend.writeAll(MakeBufferChain(&pool, second_reply), 2000).ok());
+      WaitUntil([&] { return inflight_finished; });
+      RP_REQUIRE(backends.channelForTest(0)->queuedCommandCount() == 0);
+      inflight_client.close();
+    }
+
     // Draining after a protocol error must flush pending replies then final_error_.
     {
       int drain_fds[2];
