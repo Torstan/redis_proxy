@@ -190,6 +190,78 @@ int main() {
     RP_REQUIRE(elapsed_ms < 300);
   }
 
+  // ReadResult distinguishes kTimeout, kClosed, and kError, and reset() clears short-read wait.
+  {
+    static_assert(sizeof(redis_proxy::CoSocket) <= 2 * sizeof(void*),
+                  "next_read_wait_ should fit in CoSocket alignment padding");
+
+    int idle_fds[2];
+    RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, idle_fds) == 0);
+    RP_REQUIRE(conn_util::SetNonBlocking(idle_fds[0]) == 0);
+    RP_REQUIRE(conn_util::SetNonBlocking(idle_fds[1]) == 0);
+
+    redis_proxy::CoSocket::ReadResult timeout_res;
+    redis_proxy::CoSocket::ReadResult closed_res;
+    redis_proxy::CoSocket::ReadResult error_res;
+    bool outcomes_done = false;
+    co::Coroutine* reader_co = co::co_create([&]() {
+      redis_proxy::CoSocket sock(idle_fds[0]);
+      redis_proxy::IoBuffer buf(&pool);
+
+      // 1) Idle nonblocking socket hits kTimeout.
+      timeout_res = sock.readSome(&buf, 30);
+
+      // 2) Short read followed by peer close yields kOk then kClosed.
+      const char msg[] = "hi";
+      RP_REQUIRE(::write(idle_fds[1], msg, 2) == 2);
+      const auto ok_res = sock.readSome(&buf, 1000);
+      RP_REQUIRE(ok_res.ok());
+      RequireEqual(buf.readableView(), "hi");
+      ::close(idle_fds[1]);
+      idle_fds[1] = -1;
+      closed_res = sock.readSome(&buf, 1000);
+
+      // 3) Invalid fd returns kError (not kTimeout or kClosed).
+      sock.close();
+      error_res = sock.readSome(&buf, 100);
+      outcomes_done = true;
+    });
+    co::co_resume(reader_co);
+    co::co_eventloop([](void* arg) -> int { return *static_cast<bool*>(arg) ? -1 : 0; },
+                     &outcomes_done);
+    co::co_free(reader_co);
+
+    RP_REQUIRE(!timeout_res.ok() && timeout_res.timedOut() && !timeout_res.closed());
+    RP_REQUIRE(!closed_res.ok() && !closed_res.timedOut() && closed_res.closed());
+    RP_REQUIRE(error_res.kind == redis_proxy::CoSocket::ReadResult::Kind::kError &&
+               !error_res.ok() && !error_res.timedOut() && !error_res.closed() &&
+               error_res.status.message() != "read timeout");
+
+    // 4) reset() clears next_read_wait_ after a short read so a fresh fd reads immediately,
+    //    while a subsequent read without reset() enters waitRead() (proving next_read_wait_==true
+    //    and exercising the waitRead() < 0 kError path without misreporting "read timeout").
+    int pair1[2];
+    int pair2[2];
+    RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, pair1) == 0);
+    RP_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, pair2) == 0);
+    RP_REQUIRE(::write(pair1[1], "a", 1) == 1);
+    RP_REQUIRE(::write(pair2[1], "bc", 2) == 2);
+    redis_proxy::CoSocket reuse_sock(pair1[0]);
+    redis_proxy::IoBuffer reuse_buf(&pool);
+    RP_REQUIRE(reuse_sock.readSome(&reuse_buf, 100).ok());  // short read sets next_read_wait_
+    reuse_sock.reset(pair2[0]);                             // must clear next_read_wait_
+    RP_REQUIRE(reuse_sock.readSome(&reuse_buf, 100).ok());  // outside eventloop: direct RawRead
+    RequireEqual(reuse_buf.readableView(), "abc");
+    RP_REQUIRE(::write(pair2[1], "d", 1) == 1);
+    const auto wait_err = reuse_sock.readSome(&reuse_buf, 100);
+    RP_REQUIRE(wait_err.kind == redis_proxy::CoSocket::ReadResult::Kind::kError &&
+               wait_err.status.code() == redis_proxy::StatusCode::kIoError &&
+               wait_err.status.message() != "read timeout");
+    reuse_sock.close();
+    ::close(pair1[1]);
+    ::close(pair2[1]);
+  }
+
   std::cout << "co_socket_test passed\n";
   return 0;
 }

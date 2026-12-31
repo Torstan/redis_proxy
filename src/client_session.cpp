@@ -52,7 +52,6 @@ bool ClientSession::submitBatch(BufferChain bytes, uint32_t command_count) {
 }
 
 void ClientSession::readerLoop() {
-  bool wait_before_read = false;
   while (state_ == State::kOpen) {
     std::size_t parsed = 0;
     std::size_t consumed = 0;
@@ -91,7 +90,6 @@ void ClientSession::readerLoop() {
         reply_signal_.wait();
       }
       if (state_ != State::kOpen) break;
-      wait_before_read = false;
       std::string encoded;
       redis::PackError(error, &encoded);
       if (!enqueueOutput(MakeBufferChain(pool_, encoded))) break;
@@ -100,21 +98,18 @@ void ClientSession::readerLoop() {
     if (ps == ParseStatus::kOk && client_in_.readableBytes() != 0) {
       // The parsing budget is a scheduling boundary, not a demand for new I/O.
       co::co_poll(nullptr, 0, 1);
-      wait_before_read = false;
       continue;
     }
-    bool filled = false;
-    Status st = socket_.readSome(&client_in_, config_.read_timeout_ms, wait_before_read, &filled);
+    const auto res = socket_.readSome(&client_in_, config_.read_timeout_ms);
     if (state_ != State::kOpen) break;
-    if (!st.ok()) {
-      if (st.code() == StatusCode::kClosed) {
+    if (!res.ok()) {
+      if (res.closed()) {
         drain(client_in_.readableBytes() == 0 ? "" : "ERR proxy protocol error");
       } else {
         abort();
       }
       break;
     }
-    wait_before_read = !filled;
   }
 }
 

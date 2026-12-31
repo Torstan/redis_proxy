@@ -164,19 +164,14 @@ void BackendChannel::writerLoop() {
 }
 
 void BackendChannel::readerLoop() {
-  bool wait_before_read = false;
   auto last_read_at = std::chrono::steady_clock::now();
   int wait_timeout_ms = config_.read_timeout_ms;
   while (isHealthy()) {
-    bool filled = false;
-    bool timed_out = false;
-    Status st =
-        socket_.readSome(&redis_in_, wait_timeout_ms, wait_before_read, &filled, &timed_out);
+    const auto res = socket_.readSome(&redis_in_, wait_timeout_ms);
     if (!isHealthy()) break;
-    if (!st.ok()) {
-      if (timed_out) {
+    if (!res.ok()) {
+      if (res.timedOut()) {
         if (pending_queue_.empty() && redis_in_.readableBytes() == 0) {
-          wait_before_read = true;
           wait_timeout_ms = config_.read_timeout_ms;
           continue;
         }
@@ -189,16 +184,14 @@ void BackendChannel::readerLoop() {
           const auto remaining_ms =
               std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
           wait_timeout_ms = remaining_ms > 0 ? static_cast<int>(remaining_ms) : 1;
-          wait_before_read = true;
           continue;
         }
       }
-      failConnection(st);
+      failConnection(res.status);
       break;
     }
     last_read_at = std::chrono::steady_clock::now();
     wait_timeout_ms = config_.read_timeout_ms;
-    wait_before_read = !filled;
     while (isHealthy() && redis_in_.readableBytes() > 0) {
       BufferChain reply;
       auto ps = reply_parser_.nextReplyFrame(redis_in_, &reply);

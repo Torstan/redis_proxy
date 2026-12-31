@@ -1195,7 +1195,7 @@
           <ol class="flow">
             <li class="box">
               <strong>1. CoSocket → IoBuffer</strong>
-              <span><code>readSome()</code> 直接读入 <code>BlockPool</code> 分配的 32 KiB <code>BufferBlock</code>；短读（<code>n &lt; writable</code>）后下次调用设 <code>wait_first=true</code> 避免多余 <code>read → EAGAIN</code>；单热块清空且 <code>refcount==1</code> 时原地 <code>reset()</code> 复用。</span>
+              <span><code>readSome()</code> 直接读入 <code>BlockPool</code> 分配的 32 KiB <code>BufferBlock</code>；内部 <code>next_read_wait_</code> 在短读（<code>n &lt; writable</code>）或超时后自动下次先等待避免多余 <code>read → EAGAIN</code>，并以 <code>ReadResult</code> 区分超时/关闭/错误；单热块清空且 <code>refcount==1</code> 时原地 <code>reset()</code> 复用。</span>
               <span class="tag">Worker 私有 BlockPool（空闲缓存 ≤256 块）</span>
             </li>
             <li class="hop">readableView<b aria-hidden="true">→</b></li>
@@ -1344,14 +1344,14 @@
               <text class="title" x="346" y="176">I/O 工作线程 × T（线程独占，零 libco / 零 redis_resp）</text>
 
               <rect class="shape aside-box" x="346" y="190" width="464" height="90" rx="5"/>
-              <text class="title-sm" x="358" y="210">WorkerPoll · 跨平台原生事件循环</text>
-              <text class="sub" x="358" y="230">macOS：kevent64(IMMEDIATE) + QOS_CLASS_USER_INTERACTIVE</text>
-              <text class="sub" x="358" y="249">macOS Coalescer：50–100 µs 受 wake_at 裁剪（--no-coalesce 关闭）</text>
-              <text class="sub" x="358" y="268">非 Apple：POSIX ::poll + FdNotifier；全平台支持 --busy-poll-us N</text>
+              <text class="title-sm" x="358" y="210">PollSet · WaitPacer（跨平台事件循环与节流策略）</text>
+              <text class="sub" x="358" y="230">PollSet：macOS kevent64(IMMEDIATE) / 非 Apple ::poll + FdNotifier</text>
+              <text class="sub" x="358" y="249">WaitPacer：统一互斥决策 --busy-poll-us 与 macOS 50–100 µs 滞回合并</text>
+              <text class="sub" x="358" y="268">macOS 线程 QOS_CLASS_USER_INTERACTIVE；Slot::detach 先于 ::close</text>
 
               <rect class="shape aside-box" x="346" y="290" width="464" height="90" rx="5"/>
               <text class="title-sm" x="358" y="310">Connection × C/T + Workload（线程私有状态）</text>
-              <text class="sub" x="358" y="330">idle_ring_ O(1) 空闲队列 + earliest_check_ 懒扫描 + 复用 frame_heads_</text>
+              <text class="sub" x="358" y="330">Connection 持 PollSet::Slot；Worker 维护 idle_ring_ + 懒扫描 + frame_heads_</text>
               <text class="sub" x="358" y="349">Workload：编译 ≤64 MiB 帧；无占位符零拷贝，有占位符 64 位种子原地替换</text>
               <text class="sub" x="358" y="368">回复：单一 O(1) consumeReply 流式消费（含大数组），顶层 - 计 reply_errors</text>
             </g>
@@ -1379,6 +1379,8 @@
         <a href="proxy-benchmark/main.cpp">main.cpp</a>
         <a href="proxy-benchmark/worker.cpp">worker.cpp</a>
         <a href="proxy-benchmark/connection.cpp">connection.cpp</a>
+        <a href="proxy-benchmark/poll_set.cpp">poll_set.cpp</a>
+        <a href="proxy-benchmark/wait_pacer.cpp">wait_pacer.cpp</a>
         <a href="proxy-benchmark/workload.cpp">workload.cpp</a>
         <a href="proxy-benchmark/metrics.cpp">metrics.cpp</a>
         <a href="DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度">共享令牌桶 D009</a>

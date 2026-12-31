@@ -58,7 +58,7 @@
 
 全部客户端连接在计时前建立。工作线程只向空闲连接提交新批次，默认一条命令，显式配置 `--pipeline-len` 可提高批量上限。收到本批最后一条完整回复后，这条连接重新可用，所属线程可立即领取下一批额度。[批次复用决策 D006](DECISIONS.md#d006-显式设置流水线长度与空闲连接复用)
 
-macOS 压测线程用 `kevent64`（零超时走 `KEVENT_FLAG_IMMEDIATE` 避免 XNU 13.4 µs 上下文切换）持续监听本线程的客户端套接字，其他平台用 POSIX `poll` 直接等待就绪；全平台直接持有 RAII fd 而不链接 `libco` 与 `redis_proxy_core`，连接建立或发送受阻时才关注可写事件。macOS 多线程高并发全在途且连续小批时默认启用受 `wake_at` 裁剪的自适应滞回合并窗口，可通过 `--no-coalesce` 关闭；`--busy-poll-us` 在全平台启用活跃后混合忙轮询。直方图原生以 `ns` 入桶（`0..255 ns` 精确 1 ns，稀疏重置/合并），每秒与 `summary` 输出 `avg_ns p50_ns p99_ns p999_ns p9999_ns max_ns`。存在空闲连接时，等待时间同时受下一枚令牌到达时刻约束。主线程切换运行阶段时通过 macOS 的 kqueue 用户事件或其他平台的控制通知管道唤醒工作线程。[事件监听 D007](DECISIONS.md#d007-macos-压测线程持续监听套接字) · [共享限速 D009](DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度) · [批合并与去 hook D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦) · [全平台解耦 D014](DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化)
+工作线程内部按职责分为 [PollSet](proxy-benchmark/poll_set.cpp)、[Connection](proxy-benchmark/connection.cpp) 与 [WaitPacer](proxy-benchmark/wait_pacer.cpp)：`PollSet` 在 macOS 用 `kevent64`（零超时走 `KEVENT_FLAG_IMMEDIATE` 避免 XNU 13.4 µs 上下文切换）、其他平台用 POSIX `poll` 持续监听本线程客户端套接字；每条 `Connection` 直接持有 RAII fd 与 `PollSet::Slot` 句柄（零 `libco` 与 `redis_proxy_core` 依赖），关闭前先 `detach` 注销槽位以防止 fd 复用重连残留事件，仅在建连或发送受阻时关注可写事件；工作线程维护 O(1) 空闲环、懒超时扫描与共享大帧 scratch 缓冲；`WaitPacer` 统一决策全平台活跃后混合忙轮询（`--busy-poll-us`）与 macOS 多线程全在途小批自适应滞回合并（受 `wake_at` 裁剪，`--no-coalesce` 关闭）的互斥等待策略。直方图原生以 `ns` 入桶（`0..255 ns` 精确 1 ns，稀疏重置/合并），每秒与 `summary` 输出 `avg_ns p50_ns p99_ns p999_ns p9999_ns max_ns`。存在空闲连接时，等待时间同时受下一枚令牌到达时刻约束。主线程切换运行阶段时通过 macOS 的 kqueue 用户事件或其他平台的控制通知管道唤醒工作线程。[事件监听 D007](DECISIONS.md#d007-macos-压测线程持续监听套接字) · [共享限速 D009](DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度) · [批合并与去 hook D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦) · [全平台解耦 D014](DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化)
 
 ### 已知限制与待决项
 
@@ -70,7 +70,7 @@ macOS 压测线程用 `kevent64`（零超时走 `KEVENT_FLAG_IMMEDIATE` 避免 X
 
 ## 代码边界与命令策略
 
-- 代理实现放在 `src/`，对应头文件放在 `include/redis_proxy/`。保持 `redis_proxy` 命名空间、头文件引用风格和已有类边界。[Buffer](src/buffer.cpp) 管理块池与切片（`BufferChain` 内联 2 个切片并在单热块清空时原地复用），[CoSocket](src/co_socket.cpp) 封装套接字 I/O（经 `libco` 持久 `FdWatcher` 等待读写，单切片直走经 `dlsym(RTLD_NEXT)` 绕过 hook 的原始 `read`/`write`，跨部分写强制总写超时），[CoroutineSignal](src/coroutine_signal.cpp) 协调同一 Worker 的协程。[性能优化决策 D010](DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化) · [D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦)
+- 代理实现放在 `src/`，对应头文件放在 `include/redis_proxy/`。保持 `redis_proxy` 命名空间、头文件引用风格和已有类边界。[Buffer](src/buffer.cpp) 管理块池与切片（`BufferChain` 内联 2 个切片并在单热块清空时原地复用），[CoSocket](src/co_socket.cpp) 封装套接字 I/O（经 `libco` 持久 `FdWatcher` 等待读写，内置 `next_read_wait_` 短读等待状态机并返回类型化 `ReadResult` 区分超时/关闭/错误，单切片直走经 `dlsym(RTLD_NEXT)` 绕过 hook 的原始 `read`/`write`，跨部分写强制总写超时），[CoroutineSignal](src/coroutine_signal.cpp) 协调同一 Worker 的协程。[性能优化决策 D010](DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化) · [D011](DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦)
 - `thirdparty/cpp_util/conn_util` 提供通用的 Endpoint、套接字工具和 FdNotifier，`thirdparty/cpp_util/redis` 提供 RESP 编码，`thirdparty/libco` 提供 Worker 协程运行时。将命令、会话和路由策略留在代理层。除用户明确要求，保留子模块内容和版本。依赖及可选 jemalloc 的接入见 [CMakeLists.txt](CMakeLists.txt)。
 - 命令采用显式白名单，未知命令默认拒绝。新增允许命令只在 [CommandRules::Default()](src/command_rules.cpp) 登记参数数量范围（含命令名），并补充 [命令规则测试](tests/command_rules_test.cpp)。命令选项及数据语义由 Redis 校验。危险、阻塞、事务、Pub/Sub、脚本、认证、管理、模块、集群与复制命令默认拒绝。
 

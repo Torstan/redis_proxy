@@ -1,14 +1,20 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "connection.h"
 #include "metrics.h"
+#include "poll_set.h"
+#include "wait_pacer.h"
+#include "workload.h"
 
 namespace benchmark {
 
@@ -39,56 +45,28 @@ class Worker {
   const std::string& error() const { return error_; }
 
  private:
-  class WorkerPoll;
-  class Coalescer {
-   public:
-#ifdef __APPLE__
-    explicit Coalescer(bool enabled) : enabled_(enabled) {}
-    bool enabled() const noexcept { return enabled_; }
-    void reset() noexcept {
-      active_streak_ = 0;
-      coalesce_us_ = 0;
-      last_ready_count_ = 0;
-    }
-    void onReady(std::size_t ready_count) noexcept { last_ready_count_ = ready_count; }
-    void maybeSleep(bool active, std::size_t conns, Time wake_at, Time& wait_now,
-                    Clock::duration& poll_delay) noexcept;
-
-   private:
-    bool enabled_;
-    std::size_t last_ready_count_ = 0;
-    std::size_t active_streak_ = 0;
-    std::uint32_t coalesce_us_ = 0;
-#else
-    explicit Coalescer(bool) {}
-    static constexpr bool enabled() noexcept { return false; }
-    void reset() noexcept {}
-    void onReady(std::size_t) noexcept {}
-    void maybeSleep(bool, std::size_t, Time, Time&, Clock::duration&) noexcept {}
-#endif
-  };
   void run();
-  void markIdle(std::size_t index);
-  std::size_t popIdle();
+  void markIdle(std::size_t index) noexcept;
+  std::size_t popIdle() noexcept;
   void claim(Time through, Count capacity, Time now);
   Count dispatch(Count permits, Time send_now);
+
   RunState& run_;
   Timeline stats_;
+  // poll_ MUST outlive connections_ because each Connection holds a PollSet::Slot.
+  PollSet poll_;
   std::vector<std::unique_ptr<Connection>> connections_;
-  std::unique_ptr<WorkerPoll> poll_;
   std::vector<std::string> frame_heads_;
   std::vector<std::size_t> idle_ring_;
   std::vector<std::uint8_t> in_idle_;
-  std::size_t idle_head_ = 0, idle_tail_ = 0, idle_count_ = 0;
+  std::size_t idle_head_ = 0;
+  std::size_t idle_tail_ = 0;
+  std::size_t idle_count_ = 0;
   std::mt19937_64 rng_;
   const std::size_t pipeline_len_;
-  const std::chrono::milliseconds timeout_;
   Time earliest_check_ = Time::min();
   bool need_full_scan_ = true;
-  const bool multi_threaded_;
-  const std::chrono::microseconds busy_poll_window_;
-  Time idle_since_ = Time::min();
-  Coalescer coalescer_;
+  WaitPacer pacer_;
   std::atomic<bool> ready_{false}, drained_{false}, failed_{false};
   std::string error_;
   std::thread thread_;

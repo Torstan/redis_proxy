@@ -94,6 +94,7 @@ void CoSocket::reset(int fd) {
 
 void CoSocket::close() {
   watcher_.detach();
+  next_read_wait_ = false;
   if (fd_ >= 0) {
     ::close(fd_);
     fd_ = -1;
@@ -136,18 +137,18 @@ Status CoSocket::connectTo(const Endpoint& endpoint, int timeout_ms) {
   return Status::Ok();
 }
 
-Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first, bool* filled,
-                          bool* timed_out) {
-  if (filled) *filled = false;
-  if (timed_out) *timed_out = false;
-  bool should_wait = wait_first;
+CoSocket::ReadResult CoSocket::readSome(IoBuffer* out, int timeout_ms) {
+  bool should_wait = next_read_wait_;
   for (;;) {
     if (should_wait) {
       const int ret = watcher_.waitRead(fd_, timeout_ms);
       if (ret < 0 && errno == EINTR) continue;
-      if (ret <= 0) {
-        if (timed_out) *timed_out = (ret == 0);
-        return Status::IoError("read timeout");
+      if (ret == 0) {
+        next_read_wait_ = true;
+        return {ReadResult::Kind::kTimeout, Status::IoError("read timeout")};
+      }
+      if (ret < 0) {
+        return {ReadResult::Kind::kError, Status::IoError(std::strerror(errno))};
       }
     }
     std::size_t writable = 0;
@@ -161,17 +162,17 @@ Status CoSocket::readSome(IoBuffer* out, int timeout_ms, bool wait_first, bool* 
 #if defined(__APPLE__)
       ++g_thread_read_events;
 #endif
-      if (filled) *filled = (static_cast<std::size_t>(n) == writable);
-      return Status::Ok();
+      next_read_wait_ = (static_cast<std::size_t>(n) < writable);
+      return {ReadResult::Kind::kOk, Status::Ok()};
     }
     if (n == 0) {
-      return Status::Closed("peer closed");
+      return {ReadResult::Kind::kClosed, Status::Closed("peer closed")};
     }
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
       should_wait = true;
       continue;
     }
-    return Status::IoError(std::strerror(errno));
+    return {ReadResult::Kind::kError, Status::IoError(std::strerror(errno))};
   }
 }
 

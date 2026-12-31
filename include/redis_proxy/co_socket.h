@@ -13,6 +13,17 @@ using Endpoint = conn_util::Endpoint;
 
 class CoSocket {
  public:
+  struct ReadResult {
+    enum class Kind : std::uint8_t { kOk, kTimeout, kClosed, kError };
+
+    Kind kind = Kind::kOk;
+    Status status;
+
+    bool ok() const noexcept { return kind == Kind::kOk; }
+    bool timedOut() const noexcept { return kind == Kind::kTimeout; }
+    bool closed() const noexcept { return kind == Kind::kClosed; }
+  };
+
   explicit CoSocket(int fd = -1);
   ~CoSocket();
 
@@ -29,8 +40,7 @@ class CoSocket {
   void shutdownRead();
 
   Status connectTo(const Endpoint& endpoint, int timeout_ms);
-  Status readSome(IoBuffer* out, int timeout_ms, bool wait_first = false, bool* filled = nullptr,
-                  bool* timed_out = nullptr);
+  ReadResult readSome(IoBuffer* out, int timeout_ms);
   Status writeAll(const BufferChain& chain, int timeout_ms);
   Status writeRemaining(const BufferChain& chain, std::size_t written, int timeout_ms);
   // Requires a nonblocking fd. A single writev never yields to another coroutine.
@@ -42,6 +52,7 @@ class CoSocket {
 
  private:
   int fd_ = -1;
+  bool next_read_wait_ = false;
   co::FdWatcher watcher_;
 };
 

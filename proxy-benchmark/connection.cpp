@@ -16,17 +16,17 @@
 namespace benchmark {
 namespace {
 
-constexpr size_t kBatchFrames = std::min<size_t>(128, IOV_MAX);
-constexpr size_t kIoBudget = 256 * 1024;
-constexpr size_t kHeaderLimit = 64 * 1024;
+constexpr std::size_t kBatchFrames = std::min<std::size_t>(128, IOV_MAX);
+constexpr std::size_t kIoBudget = 256 * 1024;
+constexpr std::size_t kHeaderLimit = 64 * 1024;
 
 enum class ParseStatus : std::uint8_t { kOk, kNeedMore, kError };
 
-bool hasEvent(short revents, int mask) {
+bool hasEvent(short revents, int mask) noexcept {
   return (static_cast<unsigned>(revents) & static_cast<unsigned>(mask)) != 0;
 }
 
-bool wouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+bool wouldBlock() noexcept { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 
 // Stream-consume any valid RESP2 reply in O(1) memory across recv boundaries.
 // Top-level header parsing leaves items_left/bulk_left at 0 until complete so
@@ -35,7 +35,7 @@ ParseStatus consumeReply(std::string_view& bytes, std::uint64_t& items_left,
                          std::uint64_t& bulk_left, bool& is_error) {
   do {
     if (bulk_left > 0) {
-      const size_t n = std::min<std::uint64_t>(bytes.size(), bulk_left);
+      const std::size_t n = std::min<std::uint64_t>(bytes.size(), bulk_left);
       if (n == 0) return ParseStatus::kNeedMore;
       if (bulk_left >= 2 && bulk_left - 2 < n && bytes[bulk_left - 2] != '\r')
         return ParseStatus::kError;
@@ -96,32 +96,41 @@ ParseStatus consumeReply(std::string_view& bytes, std::uint64_t& items_left,
 
 }  // namespace
 
-Connection::Connection(const Options& options, const Workload& workload)
+Connection::Connection(const Options& options, const Workload& workload, PollSet::Slot poll_slot)
     : options_(options),
       workload_(workload),
       frame_bytes_(workload.frameBytes()),
-      timeout_(options.timeout_ms) {}
+      timeout_(options.timeout_ms),
+      poll_slot_(poll_slot) {}
 
 Connection::~Connection() {
-  if (fd_ >= 0) ::close(fd_);
+  if (fd_ >= 0) {
+    poll_slot_.detach();
+    ::close(fd_);
+    fd_ = -1;
+  }
 }
 
-short Connection::events() const { return POLLIN | (connecting_ || write_blocked_ ? POLLOUT : 0); }
+short Connection::events() const noexcept {
+  return POLLIN | (connecting_ || write_blocked_ ? POLLOUT : 0);
+}
 
-size_t Connection::capacity() const {
+void Connection::syncPoll() { poll_slot_.update(fd_, events()); }
+
+std::size_t Connection::capacity() const noexcept {
   return ready() && !write_blocked_ && outstanding_ == 0 ? options_.pipeline_len : 0;
 }
 
-Time Connection::nextCheck(bool allow_connect) const {
-  if (connecting_ || (fd() < 0 && allow_connect)) return connect_timer_;
+Time Connection::nextCheck(bool allow_connect) const noexcept {
+  if (connecting_ || (fd_ < 0 && allow_connect)) return connect_timer_;
   return has_front_start_ ? front_start_.at + timeout_ : Time::max();
 }
 
-bool Connection::expired(Time now) const {
+bool Connection::expired(Time now) const noexcept {
   return has_front_start_ && now - front_start_.at >= timeout_;
 }
 
-void Connection::pushStarts(Time at, size_t count) {
+void Connection::pushStarts(Time at, std::size_t count) {
   if (!has_front_start_) {
     front_start_ = {at, count};
     has_front_start_ = true;
@@ -132,17 +141,22 @@ void Connection::pushStarts(Time at, size_t count) {
 
 void Connection::close(Time now, Timeline& stats) {
   if (fd_ >= 0) {
+    // Detach before ::close() so pending kqueue changes are dropped and a later
+    // reconnect reusing the same fd number is always registered fresh.
+    poll_slot_.detach();
     ::close(fd_);
     fd_ = -1;
   }
   if (has_front_start_) {
-    auto outcome = now - front_start_.at >= timeout_ ? Outcome::Timeout : Outcome::Disconnected;
-    for (size_t i = 0; i < front_start_.count; ++i) stats.finish(now, front_start_.at, outcome);
+    const auto outcome =
+        now - front_start_.at >= timeout_ ? Outcome::Timeout : Outcome::Disconnected;
+    for (std::size_t i = 0; i < front_start_.count; ++i)
+      stats.finish(now, front_start_.at, outcome);
     has_front_start_ = false;
   }
   for (const Starts& group : starts_) {
-    auto outcome = now - group.at >= timeout_ ? Outcome::Timeout : Outcome::Disconnected;
-    for (size_t i = 0; i < group.count; ++i) stats.finish(now, group.at, outcome);
+    const auto outcome = now - group.at >= timeout_ ? Outcome::Timeout : Outcome::Disconnected;
+    for (std::size_t i = 0; i < group.count; ++i) stats.finish(now, group.at, outcome);
   }
   starts_.clear();
   outstanding_ = 0;
@@ -160,78 +174,90 @@ void Connection::tick(Time now, bool allow_connect, Timeline& stats) {
   if ((connecting_ && now >= connect_timer_) || expired(now)) {
     close(now, stats);
   }
-  if (!allow_connect || fd() >= 0 || now < connect_timer_) return;
+  if (!allow_connect || fd_ >= 0 || now < connect_timer_) return;
   sockaddr_in addr{};
   fd_ = conn_util::CreateTcpClientSocket();
   if (fd_ >= 0 && options_.server.toSockAddr(&addr)) {
-    if (::connect(fd(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) return;
+    if (::connect(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+      syncPoll();
+      return;
+    }
     if (errno == EINPROGRESS || errno == EINTR) {
       connecting_ = true;
       connect_timer_ = now + timeout_;
+      syncPoll();
       return;
     }
   }
   close(now, stats);
 }
 
-size_t Connection::send(size_t permits, Time now, std::mt19937_64& rng, Timeline& stats,
-                        std::vector<std::string>& frame_heads) {
-  const size_t budget = std::min(permits, capacity());
+SendResult Connection::send(std::size_t permits, Time now, std::mt19937_64& rng, Timeline& stats,
+                            std::vector<std::string>& frame_heads) {
+  const std::size_t budget = std::min(permits, capacity());
   const bool dynamic = workload_.hasPlaceholders();
-  const size_t batch_limit = std::min(kBatchFrames, std::max<size_t>(1, kIoBudget / frame_bytes_));
-  size_t started = 0;
-  while (started < budget) {
-    const size_t count = std::min(budget - started, batch_limit);
+  const std::size_t batch_limit =
+      std::min(kBatchFrames, std::max<std::size_t>(1, kIoBudget / frame_bytes_));
+  SendResult result;
+  while (result.started < budget) {
+    const std::size_t count = std::min(budget - result.started, batch_limit);
     if (dynamic && frame_heads.size() < count) frame_heads.resize(count);
     iovec vec[kBatchFrames];
-    size_t seeds[kBatchFrames];
-    const size_t chunk_limit = count == 1 ? kIoBudget : std::numeric_limits<size_t>::max();
-    for (size_t i = 0; i < count; ++i) {
-      const size_t seed = dynamic ? static_cast<size_t>(rng()) : 0;
+    std::size_t seeds[kBatchFrames];
+    const std::size_t chunk_limit =
+        count == 1 ? kIoBudget : std::numeric_limits<std::size_t>::max();
+    for (std::size_t i = 0; i < count; ++i) {
+      const std::size_t seed = dynamic ? static_cast<std::size_t>(rng()) : 0;
       seeds[i] = seed;
       const std::string_view frame =
           dynamic ? workload_.frame(seed, frame_heads[i]) : workload_.staticFrame();
       vec[i] = {const_cast<char*>(frame.data()), std::min(frame.size(), chunk_limit)};
     }
-    if (started > 0) now = Clock::now();
+    if (result.started > 0) now = Clock::now();
     if (expired(now)) {
       close(now, stats);
+      result.state_changed = true;
       break;
     }
-    const ssize_t n = count == 1 ? ::write(fd(), vec[0].iov_base, vec[0].iov_len)
-                                 : ::writev(fd(), vec, static_cast<int>(count));
+    const ssize_t n = count == 1 ? ::write(fd_, vec[0].iov_base, vec[0].iov_len)
+                                 : ::writev(fd_, vec, static_cast<int>(count));
     if (n <= 0) {
-      if (n < 0 && wouldBlock())
+      if (n < 0 && wouldBlock()) {
         write_blocked_ = true;
-      else
+        syncPoll();
+      } else {
         close(now, stats);
+      }
+      result.state_changed = true;
       break;
     }
-    const size_t complete = static_cast<size_t>(n) / frame_bytes_;
-    partial_offset_ = static_cast<size_t>(n) % frame_bytes_;
-    const size_t accepted = complete + (partial_offset_ != 0);
+    const std::size_t complete = static_cast<std::size_t>(n) / frame_bytes_;
+    partial_offset_ = static_cast<std::size_t>(n) % frame_bytes_;
+    const std::size_t accepted = complete + (partial_offset_ != 0);
     pushStarts(now, accepted);
     outstanding_ += accepted;
-    started += accepted;
+    result.started += accepted;
     stats.started(now, accepted);
     if (complete) stats.sent(now, complete);
     if (partial_offset_) partial_seed_ = seeds[complete];
     if (complete < count) {
       write_blocked_ = true;
+      syncPoll();
+      result.state_changed = true;
       break;
     }
   }
-  return started;
+  return result;
 }
 
 void Connection::finishPartial(Time now, Timeline& stats, std::string& partial_scratch) {
   write_blocked_ = false;
   if (!partial_offset_) return;
   const std::string_view frame = workload_.frame(partial_seed_, partial_scratch);
-  const size_t len = std::min(frame.size() - partial_offset_, kIoBudget);
-  const ssize_t n = ::write(fd(), frame.data() + partial_offset_, len);
+  const std::size_t len = std::min(frame.size() - partial_offset_, kIoBudget);
+  const ssize_t n = ::write(fd_, frame.data() + partial_offset_, len);
   if (n > 0) {
-    partial_offset_ += static_cast<size_t>(n);
+    partial_offset_ += static_cast<std::size_t>(n);
     if (partial_offset_ == frame_bytes_) {
       partial_offset_ = 0;
       stats.sent(now, 1);
@@ -277,13 +303,13 @@ bool Connection::parseReplies(std::string_view bytes, Time now, Timeline& stats)
 
 void Connection::readReplies(short revents, Time now, Timeline& stats) {
   char data[16 * 1024];
-  size_t read_bytes = 0;
+  std::size_t read_bytes = 0;
   while (read_bytes < kIoBudget) {
-    const ssize_t n = ::read(fd(), data, sizeof(data));
+    const ssize_t n = ::read(fd_, data, sizeof(data));
     if (n > 0) {
       if (read_bytes > 0) now = Clock::now();
-      if (parseReplies({data, static_cast<size_t>(n)}, now, stats)) {
-        read_bytes += static_cast<size_t>(n);
+      if (parseReplies({data, static_cast<std::size_t>(n)}, now, stats)) {
+        read_bytes += static_cast<std::size_t>(n);
         if (outstanding_ == 0 && !hasEvent(revents, POLLERR | POLLHUP)) return;
         continue;
       }
@@ -297,30 +323,43 @@ void Connection::readReplies(short revents, Time now, Timeline& stats) {
   }
 }
 
-void Connection::onEvents(short revents, Time now, Timeline& stats, std::string& partial_scratch) {
-  if (!revents || fd() < 0) return;
+bool Connection::onEvents(short revents, Time now, Timeline& stats, std::string& partial_scratch) {
+  if (!revents || fd_ < 0) return false;
   if (hasEvent(revents, POLLNVAL) || expired(now)) {
     close(now, stats);
-    return;
+    return true;
   }
+  bool state_changed = false;
   if (connecting_) {
     int error = 0;
     socklen_t len = sizeof(error);
-    if (now >= connect_timer_ || getsockopt(fd(), SOL_SOCKET, SO_ERROR, &error, &len) ||
+    if (now >= connect_timer_ || getsockopt(fd_, SOL_SOCKET, SO_ERROR, &error, &len) ||
         error != 0) {
       close(now, stats);
-      return;
+      return true;
     }
     connecting_ = false;
+    syncPoll();
+    state_changed = true;
   }
-  if (hasEvent(revents, POLLIN | POLLERR | POLLHUP)) readReplies(revents, now, stats);
+  if (hasEvent(revents, POLLIN | POLLERR | POLLHUP)) {
+    readReplies(revents, now, stats);
+    if (fd_ < 0) return true;
+  }
   if (ready() && hasEvent(revents, POLLOUT) && write_blocked_) {
     const Time before_write = Clock::now();
-    if (expired(before_write))
+    if (expired(before_write)) {
       close(before_write, stats);
-    else
-      finishPartial(before_write, stats, partial_scratch);
+      return true;
+    }
+    finishPartial(before_write, stats, partial_scratch);
+    if (fd_ < 0) return true;
+    if (!write_blocked_) {
+      syncPoll();
+      state_changed = true;
+    }
   }
+  return state_changed;
 }
 
 }  // namespace benchmark
