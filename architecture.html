@@ -4,297 +4,1565 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>redis_proxy · 中文架构图</title>
+  <title>redis_proxy · 系统架构图</title>
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #f2f6fa; --surface: #fff; --ink: #101e2d; --muted: #4d6074;
-      --line: #cdd9e4; --stroke: #708399; --grid: #e5edf4;
-      --accent: #974500; --tint: #fff4e6; --link: #145f99;
-      --sans: "IBM Plex Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
-      --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --band-bg: rgba(15, 23, 42, 0.025);
+      --worker-bg: rgba(20, 95, 153, 0.035);
+      --ink: #0f172a;
+      --muted: #475569;
+      --subtle: #64748b;
+      --line: #cbd5e1;
+      --line-soft: #e2e8f0;
+      --stroke: #64748b;
+      --grid: #e8eef5;
+      --main: #1e3a5f;
+      --accent: #b45309;
+      --accent-soft: #fff7ed;
+      --accent-border: #d97706;
+      --danger: #b91c1c;
+      --danger-soft: #fef2f2;
+      --ok: #15803d;
+      --ok-soft: #f0fdf4;
+      --async: #0f766e;
+      --async-soft: #f0fdfa;
+      --link: #0369a1;
+      --focus: #0284c7;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --sans: "IBM Plex Sans", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
     }
     @media (prefers-color-scheme: dark) {
-      :root { --bg: #0d1520; --surface: #132031; --ink: #e3ecf5; --muted: #a4b5c8;
-        --line: #32415a; --stroke: #8397ae; --grid: #1a2b3e;
-        --accent: #ffb547; --tint: #332a20; --link: #8ac7f5; }
+      :root:not([data-theme="light"]) {
+        --bg: #0b1220;
+        --surface: #111b2e;
+        --surface-alt: #16233b;
+        --band-bg: rgba(148, 163, 184, 0.05);
+        --worker-bg: rgba(56, 189, 248, 0.05);
+        --ink: #e2e8f0;
+        --muted: #94a3b8;
+        --subtle: #7c8ea6;
+        --line: #293952;
+        --line-soft: #1e2d45;
+        --stroke: #7c93b0;
+        --grid: #18253a;
+        --main: #93c5fd;
+        --accent: #f59e0b;
+        --accent-soft: #2c1f0e;
+        --accent-border: #f59e0b;
+        --danger: #f87171;
+        --danger-soft: #2d161b;
+        --ok: #4ade80;
+        --ok-soft: #0f291c;
+        --async: #2dd4bf;
+        --async-soft: #0d2b2a;
+        --link: #38bdf8;
+        --focus: #7dd3fc;
+        --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      }
     }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0b1220;
+      --surface: #111b2e;
+      --surface-alt: #16233b;
+      --band-bg: rgba(148, 163, 184, 0.05);
+      --worker-bg: rgba(56, 189, 248, 0.05);
+      --ink: #e2e8f0;
+      --muted: #94a3b8;
+      --subtle: #7c8ea6;
+      --line: #293952;
+      --line-soft: #1e2d45;
+      --stroke: #7c93b0;
+      --grid: #18253a;
+      --main: #93c5fd;
+      --accent: #f59e0b;
+      --accent-soft: #2c1f0e;
+      --accent-border: #f59e0b;
+      --danger: #f87171;
+      --danger-soft: #2d161b;
+      --ok: #4ade80;
+      --ok-soft: #0f291c;
+      --async: #2dd4bf;
+      --async-soft: #0d2b2a;
+      --link: #38bdf8;
+      --focus: #7dd3fc;
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+    }
+
     * { box-sizing: border-box; }
-    html { font-size: 17px; scroll-padding-top: 4.5rem; }
-    body { margin: 0; color: var(--ink); background: var(--bg); font: 1rem/1.65 var(--sans); }
-    a { color: var(--link); text-underline-offset: .2em; }
+    html { font-size: 16px; scroll-behavior: smooth; scroll-padding-top: 4.5rem; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--bg);
+      font: 0.95rem/1.65 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--link); text-decoration: none; text-underline-offset: 0.2em; }
     a:hover { text-decoration: underline; }
-    :focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
-    code, .mono { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
-    .wrap { width: min(100% - 3rem, 65rem); margin-inline: auto; }
-    .mast { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; z-index: 2; top: 0; }
-    .mast .wrap, nav { display: flex; align-items: center; gap: 1.5rem; }
-    .mast .wrap { justify-content: space-between; }
-    .brand { color: var(--ink); font: 600 1rem var(--mono); text-decoration: none; white-space: nowrap; }
-    nav { overflow-x: auto; padding: .3rem; }
-    nav a { font-size: .875rem; white-space: nowrap; padding: .5rem 0; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
-    nav a[aria-current] { color: var(--accent); border-color: currentColor; }
-    h1, h2, h3 { line-height: 1.25; margin: 0; text-wrap: balance; }
-    h1 { font-size: clamp(2.25rem, 4vw, 3.5rem); letter-spacing: -.04em; }
-    h2 { font-size: 1.625rem; letter-spacing: -.02em; }
-    h3 { font-size: 1rem; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+    code, .mono { font-family: var(--mono); font-size: 0.87em; overflow-wrap: anywhere; }
+    .skip-link {
+      position: absolute; left: -9999px; top: 0.5rem; z-index: 20;
+      background: var(--surface); color: var(--ink); padding: 0.5rem 0.9rem;
+      border: 2px solid var(--focus); border-radius: 6px; font-weight: 600;
+    }
+    .skip-link:focus { left: 1rem; }
+
+    .wrap { width: min(100% - 2.5rem, 72rem); margin-inline: auto; }
+
+    /* Sticky masthead */
+    .mast {
+      position: sticky; top: 0; z-index: 10;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      box-shadow: var(--shadow);
+    }
+    .mast .wrap {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 1rem; min-height: 3.4rem;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      color: var(--ink); font: 700 0.98rem var(--mono); white-space: nowrap;
+    }
+    .brand-tag {
+      font: 600 0.72rem var(--sans); color: var(--accent);
+      background: var(--accent-soft); border: 1px solid var(--accent-border);
+      padding: 0.1rem 0.45rem; border-radius: 999px;
+    }
+    .nav-group { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+    nav { display: flex; align-items: center; gap: 1.15rem; overflow-x: auto; padding: 0.25rem 0.1rem; }
+    nav a {
+      font-size: 0.85rem; font-weight: 500; white-space: nowrap;
+      padding: 0.45rem 0; color: var(--muted); border-bottom: 2px solid transparent;
+    }
+    nav a:hover { color: var(--ink); text-decoration: none; }
+    nav a[aria-current="location"] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+    .theme-btn {
+      flex: none; appearance: none; cursor: pointer;
+      background: var(--surface-alt); color: var(--ink);
+      border: 1px solid var(--line); border-radius: 6px;
+      padding: 0.32rem 0.65rem; font: 500 0.78rem var(--sans); white-space: nowrap;
+    }
+    .theme-btn:hover { border-color: var(--link); }
+
+    /* Headings & overview hero */
+    header.hero { padding: 1.6rem 0 1rem; }
+    .eyebrow {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+      font: 600 0.78rem var(--mono); color: var(--muted); margin-bottom: 0.45rem;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 0.3rem;
+      padding: 0.12rem 0.55rem; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--line); color: var(--muted);
+      font: 500 0.75rem var(--mono);
+    }
+    h1, h2, h3 { line-height: 1.25; margin: 0; }
+    h1 { font-size: clamp(1.75rem, 3vw, 2.35rem); letter-spacing: -0.025em; }
+    h2 { font-size: 1.4rem; letter-spacing: -0.015em; }
+    h3 { font-size: 0.98rem; }
     p, figure { margin: 0; }
-    header { padding: 2rem 0 1rem; }
-    header p, .intro { color: var(--muted); max-width: 54rem; margin: .5rem 0 0; }
-    .section { border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1.5rem; }
-    figure { margin-top: 1rem; }
-    #overview figure { margin-top: 0; }
-    .stage { border: 1px solid var(--line); border-radius: 4px; overflow-x: auto; background-color: var(--surface);
-      background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-      background-size: 24px 24px; }
-    .plate { padding: .5rem; }
-    svg.drawing { display: block; width: 100%; min-width: 52rem; height: auto; }
+    .lead {
+      margin-top: 0.55rem; max-width: 64rem; color: var(--ink);
+      font-size: 1.02rem; line-height: 1.65;
+    }
+    .sub-lead { margin-top: 0.35rem; max-width: 64rem; color: var(--muted); font-size: 0.9rem; }
+
+    /* Sections */
+    .section { border-top: 1px solid var(--line); margin-top: 2.75rem; padding-top: 1.75rem; }
+    .section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 1rem; }
+    .section-kicker { font: 600 0.76rem var(--mono); color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; }
+    .intro { color: var(--muted); max-width: 64rem; margin-top: 0.45rem; font-size: 0.94rem; }
+    .contract-bar {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.65rem;
+      margin-top: 0.9rem; padding: 0.75rem 0.95rem;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+      font-size: 0.85rem;
+    }
+    .contract-bar dt { font: 600 0.74rem var(--mono); color: var(--muted); text-transform: uppercase; }
+    .contract-bar dd { margin: 0.15rem 0 0; color: var(--ink); }
+
+    /* Toolbar, trace selector & legend */
+    .controls {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 0.65rem 1rem; margin: 0.95rem 0 0.6rem;
+    }
+    .trace-group { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .trace-btn {
+      appearance: none; cursor: pointer;
+      background: var(--surface); color: var(--muted);
+      border: 1px solid var(--line); border-radius: 999px;
+      padding: 0.3rem 0.75rem; font: 500 0.8rem var(--sans);
+      transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+    }
+    .trace-btn:hover { border-color: var(--link); color: var(--ink); }
+    .trace-btn[aria-pressed="true"] {
+      background: var(--accent-soft); color: var(--accent);
+      border-color: var(--accent-border); font-weight: 600;
+    }
+    .trace-caption {
+      margin: 0.45rem 0 0.65rem; padding: 0.5rem 0.8rem;
+      background: var(--surface); border-left: 3px solid var(--accent);
+      border-radius: 0 4px 4px 0; font-size: 0.86rem; color: var(--muted);
+    }
+    .trace-caption strong { color: var(--ink); }
+
+    .legend {
+      display: flex; flex-wrap: wrap; gap: 0.5rem 1.2rem; align-items: center;
+      color: var(--muted); font-size: 0.8rem;
+    }
+    .legend span { display: inline-flex; gap: 0.45rem; align-items: center; }
+    .legend i { display: inline-block; width: 1.5rem; border-top: 2px solid var(--main); }
+    .legend .reply { border-color: var(--accent); }
+    .legend .cond { border-top-style: dashed; border-color: var(--stroke); }
+    .legend .async { border-top-style: dotted; border-width: 2.5px; border-color: var(--async); }
+
+    /* Diagram stage */
+    figure { margin-top: 0.9rem; }
+    #overview figure { margin-top: 0.4rem; }
+    .stage {
+      border: 1px solid var(--line); border-radius: 8px; overflow-x: auto;
+      background-color: var(--surface);
+      background-image:
+        linear-gradient(var(--grid) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+      background-size: 24px 24px;
+      box-shadow: var(--shadow);
+    }
+    .plate { padding: 0.65rem; }
+    figcaption { margin-top: 0.55rem; color: var(--muted); font-size: 0.86rem; }
+    .fignum { font: 700 0.78rem var(--mono); color: var(--accent); margin-right: 0.55rem; }
+
+    /* SVG typography & styles */
+    svg.drawing { display: block; width: 100%; min-width: 56rem; height: auto; }
+    svg.drawing.compact { min-width: 50rem; }
     svg text { font-family: var(--sans); fill: var(--ink); }
-    svg .title { font: 600 19px var(--mono), var(--sans); }
-    svg .sub, svg .label { font-size: 15px; fill: var(--muted); }
-    svg .label { paint-order: stroke; stroke: var(--surface); stroke-width: 5; stroke-linejoin: round; }
-    svg .shape { fill: var(--surface); stroke: var(--stroke); stroke-width: 1.5; }
-    svg .focus-box { fill: var(--tint); stroke: var(--accent); stroke-width: 2; }
-    svg .aside-box { stroke-dasharray: 6 4; }
-    svg .edge { fill: none; stroke: var(--muted); stroke-width: 1.6; marker-end: url(#arrow); }
-    svg .return { fill: none; stroke: var(--accent); stroke-width: 2; marker-end: url(#arrow-ret); }
-    svg .branch { stroke-dasharray: 6 4; }
-    svg .lifeline { stroke: var(--stroke); stroke-width: 1; stroke-dasharray: 2 5; }
+    svg .layer-band { fill: var(--band-bg); stroke: var(--line-soft); stroke-width: 1; }
+    svg .worker-zone { fill: var(--worker-bg); stroke: var(--link); stroke-width: 1.25; stroke-dasharray: 6 4; }
+    svg .layer-tag { font: 700 12px var(--sans); fill: var(--muted); }
+    svg .layer-sub { font: 500 10.5px var(--mono); fill: var(--subtle); }
+    svg .title { font: 700 14.5px var(--mono), var(--sans); fill: var(--ink); }
+    svg .title-sm { font: 700 13px var(--mono), var(--sans); fill: var(--ink); }
+    svg .sub { font: 400 11.5px var(--sans); fill: var(--muted); }
+    svg .mono-sub { font: 500 11px var(--mono); fill: var(--muted); }
+    svg .badge-txt { font: 600 10.5px var(--sans); fill: var(--accent); }
+    svg .badge-danger { font: 600 10.5px var(--sans); fill: var(--danger); }
+    svg .badge-async { font: 600 10.5px var(--sans); fill: var(--async); }
+    svg .badge-ok { font: 600 10.5px var(--sans); fill: var(--ok); }
+    svg .shape { fill: var(--surface); stroke: var(--stroke); stroke-width: 1.4; }
+    svg .focus-box { fill: var(--accent-soft); stroke: var(--accent-border); stroke-width: 2; }
+    svg .danger-box { fill: var(--danger-soft); stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 5 3; }
+    svg .ok-box { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.6; }
+    svg .async-box { fill: var(--async-soft); stroke: var(--async); stroke-width: 1.5; stroke-dasharray: 5 3; }
+    svg .aside-box { fill: var(--surface-alt); stroke: var(--stroke); stroke-width: 1.3; stroke-dasharray: 5 3; }
+    svg .edge { fill: none; stroke: var(--main); stroke-width: 1.8; marker-end: url(#arrow-main); }
+    svg .reply-edge { fill: none; stroke: var(--accent); stroke-width: 2; marker-end: url(#arrow-reply); }
+    svg .cond-edge { fill: none; stroke: var(--stroke); stroke-width: 1.5; stroke-dasharray: 6 4; marker-end: url(#arrow-cond); }
+    svg .async-edge { fill: none; stroke: var(--async); stroke-width: 1.7; stroke-dasharray: 3 3; marker-end: url(#arrow-async); }
+    svg .danger-edge { fill: none; stroke: var(--danger); stroke-width: 1.7; stroke-dasharray: 6 3; marker-end: url(#arrow-danger); }
+    svg .lifeline { stroke: var(--line); stroke-width: 1.2; stroke-dasharray: 4 4; }
+    svg .label {
+      font: 500 11.5px var(--sans); fill: var(--ink);
+      paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round;
+    }
+    svg .label-muted {
+      font: 500 11px var(--sans); fill: var(--muted);
+      paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round;
+    }
+    svg .label-accent {
+      font: 600 11.5px var(--sans); fill: var(--accent);
+      paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round;
+    }
+    svg .label-danger {
+      font: 600 11px var(--sans); fill: var(--danger);
+      paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round;
+    }
+    svg .label-async {
+      font: 600 11px var(--sans); fill: var(--async);
+      paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round;
+    }
     svg a { cursor: pointer; text-decoration: none; }
-    svg a:hover .shape, svg a:focus .shape { stroke: var(--link); stroke-width: 3; }
+    svg a:hover .shape, svg a:focus-visible .shape { stroke: var(--link); stroke-width: 2.6; }
+    svg a:focus-visible { outline: none; }
+    svg [data-trace-item] { transition: opacity 0.2s ease; }
+    svg.trace-active [data-trace-item].dim { opacity: 0.17; }
     .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
-    figcaption { margin: .5rem 0 0; color: var(--muted); font-size: .875rem; }
-    .fignum { font: 600 .8rem var(--mono), var(--sans); color: var(--accent); margin-right: .7rem; }
-    .legend { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: center; margin: 0 0 .5rem; color: var(--muted); font-size: .8rem; }
-    .legend span { display: inline-flex; gap: .5rem; align-items: center; }
-    .legend i { width: 1.5rem; border-top: 2px solid var(--muted); }
-    .legend .back { border-color: var(--accent); }
-    .legend .conditional { border-top-style: dashed; }
-    .links { margin-top: .75rem; display: flex; gap: .45rem 1rem; flex-wrap: wrap; font-size: .875rem; }
-    .flow { list-style: none; display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: .75rem; align-items: center; margin: 0; padding: 1.5rem; min-width: 46rem; }
-    .box { min-width: 0; padding: 1rem; background: var(--surface); border: 1px solid var(--stroke); border-radius: 4px; }
-    .box strong, .box span { display: block; }
-    .box strong { line-height: 1.35; }
-    .box span { margin-top: .4rem; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
-    .hop { text-align: center; font-size: .75rem; color: var(--muted); }
-    .hop b { display: block; color: var(--accent); font: 1.25rem/1 var(--mono); }
-    .notes { margin-top: 1rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.5rem; }
-    .notes > div { border-top: 1px solid var(--line); padding-top: .75rem; }
-    .notes p { margin-top: .35rem; font-size: .9rem; color: var(--muted); }
-    .track { padding: 1.5rem; min-width: 43rem; }
-    .track-row { display: grid; grid-template-columns: 10rem 12rem minmax(0, 1fr); gap: 1rem; align-items: center; padding: .75rem 0; }
-    .track-row + .track-row { border-top: 1px solid var(--line); }
-    .track-row strong { font: 600 .875rem var(--mono), var(--sans); }
-    .slots { display: flex; gap: .25rem; }
-    .slot { min-width: 3.2rem; padding: .2rem .5rem; text-align: center; background: var(--surface); border: 1px solid var(--stroke); font: .875rem/1.5 var(--mono); }
-    .slot.empty { border-style: dashed; color: var(--muted); }
-    .slot.live { border-color: var(--accent); background: var(--tint); }
-    .track-row p { color: var(--muted); font-size: .875rem; }
-    footer { margin: 3rem 0 2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+
+    /* Structured HTML flows, tracks, tables & notes */
+    .flow {
+      list-style: none; display: grid; grid-template-columns: 1fr auto 1fr auto 1fr;
+      gap: 0.75rem; align-items: stretch; margin: 0; padding: 1.25rem; min-width: 50rem;
+    }
+    .flow-4 {
+      list-style: none; display: grid; grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr;
+      gap: 0.6rem; align-items: stretch; margin: 0; padding: 1.2rem; min-width: 56rem;
+    }
+    .box {
+      min-width: 0; padding: 0.85rem 0.95rem;
+      background: var(--surface); border: 1px solid var(--stroke); border-radius: 6px;
+      display: flex; flex-direction: column; gap: 0.3rem;
+    }
+    .box.focus { border-color: var(--accent-border); background: var(--accent-soft); }
+    .box strong { font: 700 0.9rem/1.35 var(--mono), var(--sans); color: var(--ink); overflow-wrap: anywhere; }
+    .box span { color: var(--muted); font-size: 0.83rem; line-height: 1.5; }
+    .box .tag {
+      align-self: flex-start; margin-top: auto; padding: 0.1rem 0.45rem;
+      border-radius: 4px; font: 600 0.72rem var(--mono);
+      background: var(--surface-alt); border: 1px solid var(--line); color: var(--muted);
+    }
+    .hop {
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      text-align: center; font: 500 0.74rem var(--mono); color: var(--muted); padding: 0 0.15rem;
+    }
+    .hop b { color: var(--accent); font: 700 1.2rem/1 var(--mono); margin-top: 0.15rem; }
+
+    .track { padding: 1.15rem 1.35rem; min-width: 48rem; }
+    .track-row {
+      display: grid; grid-template-columns: 11.5rem 14.5rem minmax(0, 1fr);
+      gap: 1rem; align-items: center; padding: 0.7rem 0;
+    }
+    .track-row + .track-row { border-top: 1px solid var(--line-soft); }
+    .track-row strong { font: 700 0.84rem var(--mono), var(--sans); color: var(--ink); }
+    .slots { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+    .slot {
+      min-width: 3.6rem; padding: 0.22rem 0.55rem; text-align: center;
+      background: var(--surface); border: 1.5px solid var(--stroke); border-radius: 4px;
+      font: 600 0.8rem/1.4 var(--mono);
+    }
+    .slot.live { border-color: var(--accent-border); background: var(--accent-soft); color: var(--ink); }
+    .slot.empty { border-style: dashed; border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+    .track-row p { color: var(--muted); font-size: 0.85rem; }
+
+    .stage-strip {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+      margin-top: 0.85rem; padding: 0.7rem 0.9rem;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+      font-size: 0.82rem;
+    }
+    .stage-node {
+      padding: 0.2rem 0.6rem; border-radius: 4px; font: 600 0.78rem var(--mono);
+      background: var(--surface-alt); border: 1px solid var(--stroke); color: var(--ink);
+    }
+    .stage-node.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+    .stage-node.abort { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+    .stage-arrow { color: var(--muted); font-family: var(--mono); }
+
+    .notes {
+      margin-top: 1rem; display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+      gap: 1rem;
+    }
+    .note-card {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+      padding: 0.85rem 1rem;
+    }
+    .note-card h3 { font-size: 0.92rem; color: var(--ink); }
+    .note-card p { margin-top: 0.35rem; font-size: 0.86rem; color: var(--muted); }
+
+    /* Tables */
+    .table-wrap {
+      margin-top: 1rem; overflow-x: auto;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+      box-shadow: var(--shadow);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; min-width: 44rem; }
+    th, td { padding: 0.65rem 0.85rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line-soft); }
+    tr:last-child td { border-bottom: none; }
+    th {
+      background: var(--surface-alt); color: var(--muted);
+      font: 700 0.76rem var(--mono), var(--sans); text-transform: uppercase; letter-spacing: 0.02em;
+    }
+    td strong { color: var(--ink); }
+    .badge {
+      display: inline-block; padding: 0.1rem 0.45rem; border-radius: 4px;
+      font: 600 0.74rem var(--sans); white-space: nowrap;
+    }
+    .badge-wait { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+    .badge-nowait { background: var(--async-soft); color: var(--async); border: 1px solid var(--async); }
+    .badge-abort { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger); }
+    .badge-ok { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok); }
+
+    .links {
+      margin-top: 0.85rem; display: flex; flex-wrap: wrap; gap: 0.4rem 0.9rem;
+      font-size: 0.84rem;
+    }
+    .links a {
+      display: inline-flex; align-items: center; gap: 0.25rem;
+      padding: 0.15rem 0.5rem; border-radius: 4px;
+      background: var(--surface); border: 1px solid var(--line);
+    }
+    .links a:hover { border-color: var(--link); text-decoration: none; }
+
+    footer {
+      margin: 3rem 0 2.5rem; border-top: 1px solid var(--line);
+      padding-top: 1.15rem; display: flex; flex-wrap: wrap;
+      align-items: center; justify-content: space-between; gap: 0.75rem;
+      color: var(--muted); font-size: 0.84rem;
+    }
+
+    @media (max-width: 720px) {
+      .wrap { width: min(100% - 1.5rem, 72rem); }
+      .brand-tag { display: none; }
+    }
     @media print {
-      :root { --bg: white; --surface: white; --ink: #101e2d; --muted: #36485a; --line: #aab3bc; --stroke: #657585; --grid: #fff; --accent: #793700; --tint: #fff4e6; --link: #164668; }
-      html { font-size: 12px; } .mast { position: static; } nav { display: none; } .wrap { width: 100%; }
-      .stage { overflow: visible; } svg.drawing, .flow, .track { min-width: 0; }
-      figure, .notes { break-inside: avoid; } h2, .intro { break-after: avoid; }
+      :root {
+        --bg: #fff; --surface: #fff; --surface-alt: #f8fafc; --band-bg: #f8fafc;
+        --worker-bg: #f8fafc; --ink: #0f172a; --muted: #334155; --line: #94a3b8;
+        --stroke: #475569; --grid: #fff; --accent: #92400e; --link: #0369a1;
+      }
+      html { font-size: 12px; }
+      .mast { position: static; box-shadow: none; }
+      nav, .theme-btn, .controls, .skip-link { display: none; }
+      .wrap { width: 100%; }
+      .stage, .table-wrap { overflow: visible; box-shadow: none; }
+      svg.drawing, .flow, .flow-4, .track, table { min-width: 0; }
+      figure, .note-card, .table-wrap { break-inside: avoid; }
+      h2, .intro { break-after: avoid; }
     }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#overview">跳至分层架构总图</a>
+
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <defs>
-      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 10 5 0 10Z" fill="var(--muted)"/></marker>
-      <marker id="arrow-ret" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 10 5 0 10Z" fill="var(--accent)"/></marker>
+      <marker id="arrow-main" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+        <path d="M0 1 L9 5 L0 9 Z" fill="var(--main)"/>
+      </marker>
+      <marker id="arrow-reply" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+        <path d="M0 1 L9 5 L0 9 Z" fill="var(--accent)"/>
+      </marker>
+      <marker id="arrow-cond" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+        <path d="M0 1 L9 5 L0 9 Z" fill="var(--stroke)"/>
+      </marker>
+      <marker id="arrow-async" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+        <path d="M0 1 L9 5 L0 9 Z" fill="var(--async)"/>
+      </marker>
+      <marker id="arrow-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+        <path d="M0 1 L9 5 L0 9 Z" fill="var(--danger)"/>
+      </marker>
     </defs>
   </svg>
+
   <div class="mast">
     <div class="wrap">
-      <a class="brand" href="#overview">redis_proxy</a>
-      <nav aria-label="架构图目录">
-        <a href="#overview" aria-current="location">总图</a><a href="#accept">接入与调度</a>
-        <a href="#session">会话与校验</a><a href="#backend">连接与回复</a><a href="#buffers">协议与缓冲区</a><a href="#benchmark">压测客户端</a>
-      </nav>
+      <a class="brand" href="#overview">redis_proxy <span class="brand-tag">C++17 · RESP2</span></a>
+      <div class="nav-group">
+        <nav aria-label="架构图导航">
+          <a href="#overview" aria-current="location">分层总图</a>
+          <a href="#accept">接入与调度</a>
+          <a href="#session">会话与保序</a>
+          <a href="#backend">后端复用与重连</a>
+          <a href="#buffers">解析与缓冲</a>
+          <a href="#benchmark">压测客户端</a>
+          <a href="#deps">依赖与验证</a>
+        </nav>
+        <button type="button" class="theme-btn" id="theme-toggle" aria-label="切换配色主题">主题：自动</button>
+      </div>
     </div>
   </div>
+
   <main class="wrap">
+    <!-- ==================== 1. 分层总图（架构边界层） ==================== -->
     <section id="overview" aria-labelledby="overview-title">
-      <header>
-        <h1 id="overview-title">Redis 代理架构</h1>
-        <p>客户端通过 RESP2 流水线读写同一个 Redis 实例。代理为每条客户端连接分配一个 Worker，校验命令，并按该连接的请求顺序回写结果。</p>
-        <p><a href="#benchmark">固定速率压测客户端</a>可作为总图中的客户端，也可直接连接 Redis，分别测量两条路径。</p>
+      <header class="hero">
+        <div class="eyebrow">
+          <span>当前实现架构 · Architecture Boundary</span>
+          <span class="pill">IPv4 明文 TCP</span>
+          <span class="pill">单 Redis 实例</span>
+          <span class="pill">严格单连接 FIFO</span>
+          <span class="pill">不自动重放</span>
+        </div>
+        <h1 id="overview-title">redis_proxy 分层架构总图</h1>
+        <p class="lead">
+          面向 RESP2 客户端提供低开销的单实例 IPv4 明文代理：主线程 <code>ProxyServer</code> 接收连接并轮询交给 <code>Worker</code>，
+          每个 <code>Worker</code> 在独立 <code>libco</code> 协程线程内管理 <code>ClientSession</code>、<code>BlockPool</code> 与 <code>BackendPool</code>，
+          执行白名单校验、流水线转发与严格单客户端保序回写；键值数据仅由外部 Redis 持有。
+        </p>
+        <p class="sub-lead">
+          配套独立进程 <a href="#benchmark"><code>proxy-benchmark</code></a> 零 <code>libco</code> / 零 <code>redis_resp</code> 解耦，可经代理或直连 Redis 执行同机固定到达速率压测。点击任意带 <code>↗</code> 的核心模块可直达详图。
+        </p>
       </header>
+
+      <div class="controls">
+        <div class="trace-group" role="group" aria-label="高亮追踪典型场景链路">
+          <button type="button" class="trace-btn" data-trace="all" aria-pressed="true">全部视图</button>
+          <button type="button" class="trace-btn" data-trace="main" aria-pressed="false">① 正常流水线主链路</button>
+          <button type="button" class="trace-btn" data-trace="reject" aria-pressed="false">② 本地拒绝保序旁路</button>
+          <button type="button" class="trace-btn" data-trace="fault" aria-pressed="false">③ 后端故障与重连面</button>
+          <button type="button" class="trace-btn" data-trace="bench" aria-pressed="false">④ 压测对比链路</button>
+        </div>
+        <div class="legend" aria-label="总图边线图例">
+          <span><i></i>主链路 / 建连</span>
+          <span><i class="reply"></i>有序回复路径</span>
+          <span><i class="cond"></i>条件 / 只读 / 阻塞旁路</span>
+          <span><i class="async"></i>异步后台旁路（主请求不等待）</span>
+        </div>
+      </div>
+
+      <p class="trace-caption" id="trace-caption" aria-live="polite">
+        <strong>全部视图：</strong>展示 5 层职责边界、Worker 线程独占范围、核心数据流与全部旁路故障面。使用上方按钮可按场景聚焦路径。
+      </p>
+
       <figure>
-        <div class="legend" aria-label="总图图例"><span><i></i>连接交接与请求</span><span><i class="back"></i>回复</span><span><i class="conditional"></i>条件分支与后台恢复</span></div>
         <div class="stage plate">
-          <svg class="drawing" viewBox="0 0 1040 488" role="group" aria-labelledby="map-title map-desc">
-            <title id="map-title">从客户端到 Redis 的请求与回复</title>
-            <desc id="map-desc">接入线程按连接分配 Worker。建立会话后，命令直达会话，再经工作线程的后端池发送到 Redis。右侧为本地拒绝和后台重连分支。模块节点可跳转到详图。</desc>
-            <path class="edge" d="M365 38H150V89"/><text class="label" x="177" y="29">建立 IPv4 TCP 连接</text>
-            <path class="edge" d="M150 145V191"/><text class="label" x="164" y="172">轮询移交 fd</text>
-            <path class="edge" d="M278 220H365"/><text class="label" x="304" y="209">创建</text>
-            <path class="edge" d="M400 66V186"/><text class="label" x="411" y="117">发送命令帧</text>
-            <path class="return" d="M574 186V66"/><text class="label" x="586" y="117">按序回写</text>
-            <path class="edge" d="M400 252V298"/><text class="label" x="411" y="280">提交批次</text>
-            <path class="return" d="M574 298V252"/><text class="label" x="586" y="280">逐帧交给会话</text>
-            <path class="edge" d="M400 366V423"/><text class="label" x="411" y="399">写命令</text>
-            <path class="return" d="M574 423V366"/><text class="label" x="586" y="399">读回复</text>
-            <path class="edge branch" d="M624 203H766"/><text class="label" x="652" y="194">规则拒绝</text>
-            <path class="return branch" d="M766 244H624"/><text class="label" x="652" y="235">错误入队</text>
-            <path class="edge branch" d="M624 322H766"/><text class="label" x="639" y="312">连接故障</text>
-            <path class="edge branch" d="M766 358H624"/><text class="label" x="639" y="349">重连后可选</text>
-            <g><rect class="shape" x="365" y="10" width="259" height="56" rx="4"/>
-              <text x="383" y="34" class="title">RESP2 客户端</text><text x="383" y="55" class="sub">同一 TCP 连接可连续发送命令</text></g>
-            <a href="#accept" aria-label="ProxyServer 接入详图"><rect class="shape" x="22" y="89" width="256" height="56" rx="4"/>
-              <text x="39" y="114" class="title">ProxyServer</text><text x="39" y="135" class="sub">主线程 · 监听并接收连接</text></a>
-            <a href="#accept" aria-label="Worker 调度详图"><rect class="shape" x="22" y="191" width="256" height="58" rx="4"/>
-              <text x="39" y="216" class="title">Worker</text><text x="39" y="238" class="sub">工作线程 · 管理会话和本地后端池</text></a>
-            <a href="#session" aria-label="ClientSession 会话详图"><rect class="shape focus-box" x="365" y="186" width="259" height="66" rx="4"/>
-              <text x="383" y="214" class="title">ClientSession</text><text x="383" y="238" class="sub">解析、白名单校验、排队回写</text></a>
-            <a href="#session" aria-label="本地拒绝与顺序详图"><rect class="shape aside-box" x="766" y="184" width="253" height="69" rx="4"/>
-              <text x="782" y="211" class="title">本地拒绝</text><text x="782" y="236" class="sub">等前序回复入队，随后继续解析</text></a>
-            <a href="#backend" aria-label="BackendPool 和 BackendChannel 详图"><rect class="shape" x="365" y="298" width="259" height="68" rx="4"/>
-              <text x="383" y="325" class="title">BackendPool</text><text x="383" y="350" class="sub">BackendChannel 按序分发回复</text></a>
-            <a href="#reconnect" aria-label="后端断连与重连详图"><rect class="shape aside-box" x="766" y="293" width="253" height="86" rx="4"/>
-              <text x="782" y="319" class="title">通道后台重连</text><text x="782" y="343" class="sub">本通道有未完成批次的会话中止</text><text x="782" y="365" class="sub">新请求遇到无可用通道也会中止</text></a>
-            <g><path class="shape" d="M365 433C365 420 624 420 624 433V466C624 480 365 480 365 466Z"/>
-              <path fill="none" stroke="var(--stroke)" d="M365 433C365 445 624 445 624 433"/>
-              <text x="494" y="464" text-anchor="middle" class="title">Redis · 键值数据</text></g>
+          <svg id="svg-overview" class="drawing" viewBox="0 0 1120 684" role="group" aria-labelledby="map-title map-desc">
+            <title id="map-title">redis_proxy 五层架构总图与旁路故障面</title>
+            <desc id="map-desc">自上而下分为客户端与压测入口、主线程接入、Worker 与会话协议、后端多路复用、外部存储与校验 5 层。主链路经 ProxyServer 分发 fd 到 Worker 后，命令直达 ClientSession，校验通过后经 BackendPool 与 BackendChannel 转发至单实例 Redis 并严格按序回写。右侧标出本地拒绝等待旁路、协议错误/超限终止旁路与后台 100ms 通道重连旁路，最右侧展示 proxy-benchmark 直连 Redis 的对照链路。</desc>
+
+            <!-- Layer Bands -->
+            <g id="layer-bands">
+              <rect class="layer-band" x="12" y="10" width="1096" height="88" rx="6"/>
+              <text class="layer-tag" x="24" y="48">客户端入口</text>
+              <text class="layer-sub" x="24" y="66">Clients</text>
+
+              <rect class="layer-band" x="12" y="110" width="1096" height="96" rx="6"/>
+              <text class="layer-tag" x="24" y="152">接入与规则</text>
+              <text class="layer-sub" x="24" y="170">Main Thread</text>
+
+              <rect class="layer-band" x="12" y="218" width="1096" height="156" rx="6"/>
+              <text class="layer-tag" x="24" y="288">会话与协议</text>
+              <text class="layer-sub" x="24" y="306">Session</text>
+
+              <rect class="layer-band" x="12" y="386" width="1096" height="132" rx="6"/>
+              <text class="layer-tag" x="24" y="444">后端复用</text>
+              <text class="layer-sub" x="24" y="462">Backend</text>
+
+              <rect class="layer-band" x="12" y="530" width="1096" height="142" rx="6"/>
+              <text class="layer-tag" x="24" y="592">存储与边界</text>
+              <text class="layer-sub" x="24" y="610">External</text>
+
+              <!-- Worker Thread Isolation Box spanning Layers 2-3 -->
+              <rect class="worker-zone" x="108" y="226" width="932" height="284" rx="8"/>
+              <text class="layer-sub" x="1028" y="241" text-anchor="end" style="fill: var(--link); font-weight: 600;">单 Worker 线程边界（× N，独立 libco 事件循环，零跨 Worker 锁竞争）</text>
+            </g>
+
+            <!-- Edges Layer (underneath nodes for clean join) -->
+            <g id="overview-edges">
+              <!-- Client -> ProxyServer (accept) -->
+              <g data-trace-item data-traces="main reject fault bench">
+                <path class="edge" d="M374 54 H222 V122"/>
+                <text class="label" x="234" y="45">建立 IPv4 TCP 连接</text>
+              </g>
+
+              <!-- ProxyServer -> Worker (dispatchFd) -->
+              <g data-trace-item data-traces="main reject fault bench">
+                <path class="edge" d="M222 194 V252"/>
+                <text class="label" x="231" y="218">轮询移交 fd + FdNotifier</text>
+              </g>
+
+              <!-- Worker -> ClientSession (create) -->
+              <g data-trace-item data-traces="main reject fault bench">
+                <path class="edge" d="M326 286 H374"/>
+                <text class="label" x="350" y="277" text-anchor="middle">创建</text>
+              </g>
+
+              <!-- ClientSession -> Worker (async reap) -->
+              <g data-trace-item data-traces="fault">
+                <path class="async-edge" d="M374 334 H326"/>
+                <text class="label-async" x="350" y="350" text-anchor="middle">异步回收</text>
+              </g>
+
+              <!-- Client <-> ClientSession (direct data highway) -->
+              <g data-trace-item data-traces="main reject fault bench">
+                <path class="edge" d="M452 86 V250"/>
+                <text class="label" x="442" y="160" text-anchor="end">发送命令帧</text>
+              </g>
+              <g data-trace-item data-traces="main reject bench">
+                <path class="reply-edge" d="M598 250 V86"/>
+                <text class="label-accent" x="588" y="160" text-anchor="end">严格按序回写</text>
+              </g>
+
+              <!-- CommandRules -> ClientSession (read-only validate) -->
+              <g data-trace-item data-traces="main reject">
+                <path class="cond-edge" d="M758 158 H648 V250"/>
+                <text class="label-muted" x="703" y="148" text-anchor="middle">只读校验</text>
+              </g>
+
+              <!-- ClientSession <-> Local Reject (blocking bypass) -->
+              <g data-trace-item data-traces="reject">
+                <path class="cond-edge" d="M670 266 H758"/>
+                <text class="label-muted" x="714" y="257" text-anchor="middle">规则拒绝</text>
+                <path class="reply-edge" style="stroke-dasharray: 6 4;" d="M758 290 H670"/>
+                <text class="label-accent" x="714" y="304" text-anchor="middle">等归零入队</text>
+              </g>
+
+              <!-- ClientSession -> Protocol error / abort -->
+              <g data-trace-item data-traces="fault">
+                <path class="danger-edge" d="M670 338 H758"/>
+                <text class="label-danger" x="714" y="329" text-anchor="middle">排空 / 中止</text>
+              </g>
+
+              <!-- ClientSession <-> BackendPool -->
+              <g data-trace-item data-traces="main reject fault bench">
+                <path class="edge" d="M452 362 V408"/>
+                <text class="label" x="462" y="390">提交批次</text>
+              </g>
+              <g data-trace-item data-traces="main reject bench">
+                <path class="reply-edge" d="M598 408 V362"/>
+                <text class="label-accent" x="608" y="390">逐帧回调</text>
+              </g>
+
+              <!-- BackendPool <-> Reconnect (async bypass) -->
+              <g data-trace-item data-traces="fault">
+                <path class="danger-edge" d="M670 438 H758"/>
+                <text class="label-danger" x="714" y="429" text-anchor="middle">故障断连</text>
+                <path class="async-edge" d="M758 476 H670"/>
+                <text class="label-async" x="714" y="492" text-anchor="middle">100ms 重连</text>
+              </g>
+
+              <!-- BlockPool & CoSocket -> ClientSession and BackendPool (shared zero-copy blocks & I/O inside Worker) -->
+              <g data-trace-item data-traces="main reject fault bench">
+                <path class="cond-edge" d="M326 426 H350 V384 H408 V362"/>
+                <path class="cond-edge" d="M326 458 H374"/>
+                <text class="label-muted" x="350" y="474" text-anchor="middle">切片/I/O</text>
+              </g>
+
+              <!-- BackendPool <-> Redis -->
+              <g data-trace-item data-traces="main reject fault bench">
+                <path class="edge" d="M452 500 V548"/>
+                <text class="label" x="462" y="528">writev 转发</text>
+              </g>
+              <g data-trace-item data-traces="main reject bench">
+                <path class="reply-edge" d="M598 548 V500"/>
+                <text class="label-accent" x="608" y="528">有序回复</text>
+              </g>
+
+              <!-- proxy-benchmark -> via proxy OR direct to Redis -->
+              <g data-trace-item data-traces="bench">
+                <path class="cond-edge" d="M758 54 H670"/>
+                <text class="label-muted" x="714" y="44" text-anchor="middle">经代理压测</text>
+                <path class="async-edge" d="M1028 54 H1072 V658 H522 V634"/>
+                <text class="label-async" x="850" y="651" text-anchor="middle">直连 Redis 对照压测（绕过代理）</text>
+              </g>
+            </g>
+
+            <!-- Layer 0 Nodes -->
+            <g id="layer-clients">
+              <g data-trace-item data-traces="main reject fault bench">
+                <rect class="shape" x="374" y="22" width="296" height="64" rx="6"/>
+                <text class="title" x="390" y="47">RESP2 客户端</text>
+                <text class="sub" x="390" y="68">同一 TCP 连接连续流水线 · 无 TLS/AUTH</text>
+              </g>
+              <a href="#benchmark" aria-label="查看 proxy-benchmark 压测客户端详图" data-trace-item data-traces="bench">
+                <rect class="shape async-box" x="758" y="22" width="270" height="64" rx="6"/>
+                <text class="title" x="774" y="47">proxy-benchmark ↗</text>
+                <text class="sub" x="774" y="68">独立压测进程 · 零 libco / 零 redis_resp</text>
+              </a>
+            </g>
+
+            <!-- Layer 1 Nodes -->
+            <g id="layer-ingress">
+              <a href="#accept" aria-label="查看 ProxyServer 接入与调度详图" data-trace-item data-traces="main reject fault bench">
+                <rect class="shape" x="118" y="122" width="208" height="72" rx="6"/>
+                <text class="title" x="132" y="146">ProxyServer ↗</text>
+                <text class="sub" x="132" y="165">主线程非阻塞 poll/accept</text>
+                <text class="mono-sub" x="132" y="182">持 listen_fd_ · 无 libco 壳</text>
+              </a>
+              <a href="#session" aria-label="查看 CommandRules 白名单校验详图" data-trace-item data-traces="main reject">
+                <rect class="shape aside-box" x="758" y="122" width="270" height="72" rx="6"/>
+                <text class="title" x="774" y="146">CommandRules ↗</text>
+                <text class="sub" x="774" y="165">512 槽定长 ASCII 哈希白名单</text>
+                <text class="mono-sub" x="774" y="182">启动构建 · 全 Worker 只读共享</text>
+              </a>
+            </g>
+
+            <!-- Layer 2 Nodes -->
+            <g id="layer-session">
+              <a href="#accept" aria-label="查看 Worker 调度与批合并详图" data-trace-item data-traces="main reject fault bench">
+                <rect class="shape" x="118" y="252" width="208" height="106" rx="6"/>
+                <text class="title" x="132" y="276">Worker × N ↗</text>
+                <text class="sub" x="132" y="296">独立 libco 协程事件循环</text>
+                <text class="sub" x="132" y="314">持 sessions_ · BackendPool</text>
+                <text class="sub" x="132" y="332">macOS 多 Worker 滞回批合并</text>
+                <text class="badge-async" x="132" y="349">回收不阻塞其他会话</text>
+              </a>
+
+              <a href="#session" aria-label="查看 ClientSession 会话保序与状态机详图" data-trace-item data-traces="main reject fault bench">
+                <rect class="shape focus-box" x="374" y="250" width="296" height="112" rx="6"/>
+                <text class="title" x="390" y="275">ClientSession（核心）↗</text>
+                <text class="sub" x="390" y="295">每连接读/写双协程 · 严格单连接 FIFO</text>
+                <text class="sub" x="390" y="313">O(1) 扫描请求 · 白名单校验 · 批提交</text>
+                <text class="sub" x="390" y="331">持 client_in_ 与 client_out_（待写 ≤64 MiB）</text>
+                <text class="badge-txt" x="390" y="350">无在途且输出空闲 → D011 直写快路径</text>
+              </a>
+
+              <a href="#session" aria-label="查看本地校验拒绝保序时序图" data-trace-item data-traces="reject">
+                <rect class="shape aside-box" x="758" y="250" width="270" height="54" rx="6"/>
+                <text class="title-sm" x="772" y="271">本地校验拒绝 ↗</text>
+                <text class="badge-txt" x="900" y="271">主请求读协程等待</text>
+                <text class="sub" x="772" y="291">等前序回复归零后排 -ERR，连接续用</text>
+              </a>
+
+              <a href="#session" aria-label="查看协议错误与慢读超限状态迁移" data-trace-item data-traces="fault">
+                <rect class="shape danger-box" x="758" y="314" width="270" height="52" rx="6"/>
+                <text class="title-sm" x="772" y="335">协议错 / EOF / 慢读超限 ↗</text>
+                <text class="sub" x="772" y="354">kDraining 排空关闭 · I/O 错/超限即中止</text>
+              </a>
+            </g>
+
+            <!-- Layer 3 Nodes -->
+            <g id="layer-backend">
+              <a href="#buffers" aria-label="查看缓冲区与 CoSocket I/O 详图" data-trace-item data-traces="main reject fault bench">
+                <rect class="shape" x="118" y="408" width="208" height="92" rx="6"/>
+                <text class="title" x="132" y="432">BlockPool &amp; CoSocket ↗</text>
+                <text class="sub" x="132" y="451">Worker 私有 32 KiB 块池</text>
+                <text class="sub" x="132" y="469">引用计数切片 · 零拷贝转发</text>
+                <text class="mono-sub" x="132" y="487">持久 FdWatcher · 原始 r/w</text>
+              </a>
+
+              <a href="#backend" aria-label="查看 BackendPool 与 BackendChannel 复用详图" data-trace-item data-traces="main reject fault bench">
+                <rect class="shape" x="374" y="408" width="296" height="92" rx="6"/>
+                <text class="title" x="390" y="432">BackendPool &amp; Channel ↗</text>
+                <text class="sub" x="390" y="451">每 Worker 1–4 条独占后端 TCP 连接</text>
+                <text class="sub" x="390" y="469">在途亲和 + 最小未完成数选路 · D008 合写</text>
+                <text class="mono-sub" x="390" y="487">pending_queue_ 保序 · 脱离槽位丢弃</text>
+              </a>
+
+              <a href="#reconnect" aria-label="查看通道故障中止与后台重连详图" data-trace-item data-traces="fault">
+                <rect class="shape danger-box" x="758" y="408" width="270" height="92" rx="6"/>
+                <text class="title-sm" x="772" y="430">通道故障与后台重连 ↗</text>
+                <text class="badge-async" x="942" y="430">不等待</text>
+                <text class="sub" x="772" y="449">清空双队列并中止本通道在途会话</text>
+                <text class="badge-danger" x="772" y="467">严禁自动重放 · 无健康通道新提交中止</text>
+                <text class="sub" x="772" y="486">双循环退出后 100 ms 重连服务新批次</text>
+              </a>
+            </g>
+
+            <!-- Layer 4 Nodes -->
+            <g id="layer-external">
+              <a href="#deps" aria-label="查看运行时与构建依赖清单" data-trace-item data-traces="main">
+                <rect class="shape aside-box" x="118" y="548" width="208" height="86" rx="6"/>
+                <text class="title-sm" x="132" y="571">运行时基础依赖 ↗</text>
+                <text class="sub" x="132" y="590">libco（仅 Worker 协程）</text>
+                <text class="sub" x="132" y="608">cpp_util（套接字/错误编码）</text>
+                <text class="sub" x="132" y="625">jemalloc（构建期可选）</text>
+              </a>
+
+              <g data-trace-item data-traces="main reject fault bench">
+                <path class="shape" d="M374 560 C374 544 670 544 670 560 V622 C670 638 374 638 374 622 Z"/>
+                <path fill="none" stroke="var(--stroke)" stroke-width="1.3" d="M374 560 C374 574 670 574 670 560"/>
+                <text class="title" x="522" y="595" text-anchor="middle">Redis 单实例 · 键值数据</text>
+                <text class="sub" x="522" y="616" text-anchor="middle">唯一数据持久化/状态持有者 · 代理无缓存降级</text>
+              </g>
+
+              <a href="#deps" aria-label="查看 TLA+ 形式化验证边界" data-trace-item data-traces="fault">
+                <rect class="shape aside-box" x="758" y="548" width="270" height="86" rx="6"/>
+                <text class="title-sm" x="772" y="571">formal/ TLA+ 验证层 ↗</text>
+                <text class="badge-ok" x="952" y="571">离线检验</text>
+                <text class="sub" x="772" y="590">8 安全性 + 2 活性 + 4 变异负例</text>
+                <text class="sub" x="772" y="608">覆盖会话/通道/池/信号协程交错</text>
+                <text class="mono-sub" x="772" y="625">零生产入侵 · 不在运行链路中</text>
+              </a>
+            </g>
           </svg>
         </div>
-        <figcaption><span class="fignum">图 1</span>连接分配只发生一次。放行的命令依赖 Redis 返回结果，通道重连只服务后续提交，故障批次不会自动重放。</figcaption>
+        <figcaption><span class="fignum">图 1</span>分层架构总图。建连分配只发生一次；会话、缓冲块池与后端通道严格归属同一 Worker 线程。放行命令强依赖单实例 Redis，不提供缓存降级或故障批次重放。</figcaption>
       </figure>
+
+      <!-- 旁路等待与故障影响速查表 -->
+      <div class="table-wrap" aria-label="旁路等待关系与故障影响矩阵">
+        <table>
+          <thead>
+            <tr>
+              <th>旁路 / 共用依赖</th>
+              <th>触发点与交接点</th>
+              <th>主请求是否等待</th>
+              <th>停摆或故障对请求成功 / 完整性的影响</th>
+              <th>源码与决策</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>CommandRules 白名单</strong></td>
+              <td><code>ClientSession::readerLoop</code> 逐帧校验</td>
+              <td><span class="badge badge-wait">同步直查</span></td>
+              <td>进程启动构建后全 Worker 零锁只读；不在白名单、被禁或参数越界时绝不转发 Redis。</td>
+              <td><a href="src/command_rules.cpp">command_rules.cpp</a></td>
+            </tr>
+            <tr>
+              <td><strong>本地校验拒绝旁路</strong></td>
+              <td>合法帧未通过白名单 → <code>reply_signal_</code></td>
+              <td><span class="badge badge-wait">读协程等待</span></td>
+              <td>读协程等待同连接前序 <code>pending_replies_</code> 归零后再入队本地 <code>-ERR</code> 并继续解析，保证严格 FIFO。</td>
+              <td><a href="src/client_session.cpp">client_session.cpp</a></td>
+            </tr>
+            <tr>
+              <td><strong>协议错 / 慢读超限</strong></td>
+              <td>坏帧 / 超限 / 输出 &gt; 64 MiB / EOF</td>
+              <td><span class="badge badge-abort">排空或立即中止</span></td>
+              <td>协议错或残帧 EOF 切 <code>kDraining</code> 排空前序回复后写错关闭；慢读超限或 I/O 失败直接 <code>kAborted</code> 断开。</td>
+              <td><a href="src/client_session.cpp">client_session.cpp</a></td>
+            </tr>
+            <tr>
+              <td><strong>会话异步回收旁路</strong></td>
+              <td>读写双协程均退出 → <code>finished_sessions_</code></td>
+              <td><span class="badge badge-nowait">不等待</span></td>
+              <td>通过 <code>FdNotifier</code> 唤醒所属 Worker 在调度器外析构会话，避免在会话协程栈上自毁，不影响其他连接。</td>
+              <td><a href="src/worker.cpp">worker.cpp</a></td>
+            </tr>
+            <tr>
+              <td><strong>通道故障与后台重连</strong></td>
+              <td>后端读写错 / 坏回复 / 在途超时 → <code>kClosing</code></td>
+              <td><span class="badge badge-nowait">不等待（在途即中止）</span></td>
+              <td>本通道在途会话立即中止且<strong>严禁自动重放</strong>（已发写命令可能已在 Redis 执行）；100 ms 后台重连仅服务后续新请求；若全通道不可用则新提交直接中止。</td>
+              <td><a href="src/backend_channel.cpp">backend_channel.cpp</a> · <a href="DECISIONS.md#d008-合并同一后端通道中已排队的写入">D008</a></td>
+            </tr>
+            <tr>
+              <td><strong>外部 Redis 单实例</strong></td>
+              <td><code>BackendChannel</code> 独占 TCP 连接</td>
+              <td><span class="badge badge-wait">放行命令强等待</span></td>
+              <td>Redis 停摆或不可达导致全部通道重连、已提交会话中止；代理不缓存、不持久化，恢复后数据以 Redis 现状为准。</td>
+              <td><a href="src/backend_pool.cpp">backend_pool.cpp</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
+    <!-- ==================== 2. 接入与调度 ==================== -->
     <section class="section" id="accept" aria-labelledby="accept-title">
-      <h2 id="accept-title">接入与调度</h2>
-      <p class="intro">启动时，<code>main</code> 按参数出现的顺序应用配置文件和命令行选项。校验成功后，<code>ProxyServer::run</code> 创建监听套接字，启动 Worker，并在主线程接收新连接。</p>
+      <div class="section-head">
+        <h2 id="accept-title">接入分发、Worker 独占边界与自适应批合并</h2>
+        <span class="section-kicker">Ingress &amp; Scheduling</span>
+      </div>
+      <p class="intro">
+        <strong>非平凡机制：</strong>主线程脱离 <code>libco</code> 协程壳直接运行非阻塞 <code>::poll</code>/<code>::accept</code>，通过原子快检与锁保护队列跨线程移交客户端 fd；
+        每个 Worker 在独立 <code>libco</code> 事件循环中接管建连、会话回收（避免在自身协程栈上析构）以及 macOS 多 Worker 高并发小批自适应滞回合并。
+      </p>
+      <dl class="contract-bar">
+        <div><dt>入口与调用方</dt><dd><code>main()</code> → <code>LoadConfigFromArgs()</code> → <code>ProxyServer::run()</code>；服务外部 IPv4 TCP 客户端</dd></div>
+        <div><dt>输入 / 输出</dt><dd>输入：配置文件与 CLI 参数、新接入客户端 fd；输出：轮询绑定至单一 Worker 的 <code>ClientSession</code></dd></div>
+        <div><dt>配置与启用条件</dt><dd><code>--workers N</code>（默认 1）、<code>--backend-conns 1–4</code>；批合并仅在 <code>__APPLE__</code> 且 <code>workers &gt; 1</code> 时触发</dd></div>
+      </dl>
+
       <figure>
         <div class="stage">
-          <div class="flow">
-            <div class="box"><strong>主线程 · acceptLoop</strong><span>接收客户端 fd，设置非阻塞和 TCP_NODELAY，选取下一个 Worker。</span></div>
-            <div class="hop">dispatchFd<b aria-hidden="true">→</b></div>
-            <div class="box"><strong>跨线程 fd 队列</strong><span>锁保护 pending_fds_。入队后通过 FdNotifier 唤醒目标线程。</span></div>
-            <div class="hop">reapFds<b aria-hidden="true">→</b></div>
-            <div class="box"><strong>Worker · libco 事件循环</strong><span>取出 fd，创建 ClientSession，为此连接调度读、写两个协程。macOS 多 Worker 高并发小批时在每轮末尾执行自适应滞回批合并。</span></div>
-          </div>
+          <ol class="flow-4">
+            <li class="box">
+              <strong>1. 配置解析与监听</strong>
+              <span><code>LoadConfigFromArgs</code> 按参数出现顺序从左到右应用 <code>--config</code> 与命令行覆盖并统一校验；忽略 <code>SIGPIPE</code>，创建监听 fd（backlog 1024）与全局只读 <code>CommandRules</code>。</span>
+              <span class="tag">主线程启动期</span>
+            </li>
+            <li class="hop">accept<b aria-hidden="true">→</b></li>
+            <li class="box">
+              <strong>2. ProxyServer::<wbr>acceptLoop</strong>
+              <span>主线程直接 <code>::accept</code>（无 libco 壳）；遇 <code>EMFILE/ENFILE</code> 退避 50 ms，否则 <code>::poll</code> 等待 1000 ms；设置非阻塞与 <code>TCP_NODELAY</code>，按轮询索引调用 <code>dispatchFd</code>。</span>
+              <span class="tag">跨线程交接点</span>
+            </li>
+            <li class="hop">pending_fds_<br>+ FdNotifier<b aria-hidden="true">→</b></li>
+            <li class="box focus">
+              <strong>3. Worker 通知协程</strong>
+              <span>持久 <code>FdWatcher</code> 等待 <code>FdNotifier</code>；经 <code>has_pending_fds_</code> 原子快检后加锁换出队列，为每个 fd 构造 <code>ClientSession</code> 并调度读/写协程，同时清空 <code>finished_sessions_</code> 销毁已结束会话。</span>
+              <span class="tag">Worker 线程私有</span>
+            </li>
+            <li class="hop">onLoopTick<b aria-hidden="true">→</b></li>
+            <li class="box">
+              <strong>4. macOS 滞回批合并</strong>
+              <span>每轮末尾读取线程局部 <code>CoSocket::takeThreadReadEvents()</code>；仅当 <code>workers &gt; 1 &amp;&amp; sessions &gt;= 4</code> 且连续 2 轮非空读后，若 <code>events * 2 &lt; target_batch</code> 则启用 <code>50–125 µs</code>（步进 <code>25 µs</code>）<code>nanosleep</code> 合并事件与写批（目标批 <code>min(sessions, 24)</code>，<code>events &gt;= target_batch</code> 逐步回落至 0）。</span>
+              <span class="tag">仅 __APPLE__ 编译</span>
+            </li>
+          </ol>
         </div>
-        <figcaption><span class="fignum">图 2</span>线程间交接的是新连接的 fd。会话、缓冲块和后端通道的回调随后都在目标 Worker 上运行。</figcaption>
+        <figcaption><span class="fignum">图 2</span>接入线程与 Worker 线程的交接边界。除交接新 fd 的 <code>pending_fds_</code> 外，后续解析、缓冲块分配、后端选路与回复回写全部在目标 Worker 线程内协作执行，无跨线程锁。</figcaption>
       </figure>
+
       <div class="notes">
-        <div><h3>每个 Worker 持有的状态</h3><p>会话集合、一个 32 KiB 块大小的 BlockPool（默认最多缓存 256 个空闲块），以及通往同一 Redis 地址的 BackendPool。各 Worker 共用服务启动时创建的命令规则表。</p></div>
-        <div><h3>会话回收</h3><p>读写协程均退出后，会话解除通道关联、关闭客户端 fd，并将自身加入 Worker 的完成队列。通知唤醒 Worker 后，由它移除并销毁会话。</p></div>
-        <div><h3>启动依赖</h3><p>代理成功监听即可接收客户端。后端通道在 Worker 内异步建连，接入成功时 Redis 连接可能仍未就绪。</p></div>
+        <div class="note-card">
+          <h3>Worker 线程状态归属</h3>
+          <p>每个 Worker 独占 <code>sessions_</code>、一个 32 KiB 块的 <code>BlockPool</code>（默认缓存上限 256 块）与 <code>BackendPool</code>（1–4 条通道）。全部 Worker 共享只读 <code>CommandRules</code> 指针。</p>
+        </div>
+        <div class="note-card">
+          <h3>延迟析构防止协程栈 UAF</h3>
+          <p>会话读/写双协程均退出（<code>active_loops_ == 0</code>）时，<code>finishLoop()</code> 解除通道关联、关闭 fd 并将自身压入 <code>finished_sessions_</code>，再借 <code>FdNotifier</code> 唤醒 Worker 通知协程完成安全销毁。</p>
+        </div>
+        <div class="note-card">
+          <h3>启动顺序与后端解耦</h3>
+          <p>代理监听成功即开始接收客户端，<code>BackendPool::start()</code> 在各 Worker 线程内异步建连后端 Redis；接入成功瞬间后端连接可能尚未 <code>kReady</code>，此时提交会因无健康通道中止会话。</p>
+        </div>
       </div>
-      <div class="links"><a href="src/main.cpp">程序入口</a><a href="src/config.cpp">配置加载与校验</a><a href="src/proxy_server.cpp">ProxyServer</a><a href="src/worker.cpp">Worker</a><a href="README.md#配置">配置契约</a></div>
+      <div class="links">
+        <a href="src/main.cpp">main.cpp</a>
+        <a href="src/config.cpp">config.cpp</a>
+        <a href="src/proxy_server.cpp">proxy_server.cpp</a>
+        <a href="src/worker.cpp">worker.cpp</a>
+        <a href="DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦">批合并 D011</a>
+        <a href="DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化">去单协程壳 D014</a>
+        <a href="README.md#配置">配置契约</a>
+      </div>
     </section>
 
+    <!-- ==================== 3. 会话保序、D011 直写与状态机 ==================== -->
     <section class="section" id="session" aria-labelledby="session-title">
-      <h2 id="session-title">会话如何保持流水线顺序</h2>
-      <p class="intro">读协程用 <code>peekFrameView</code> 识别完整命令，按命令名与参数数量校验，把连续通过的帧合成一批。写协程从同一个输出队列取 Redis 回复和本地错误，按入队顺序回写。</p>
+      <div class="section-head">
+        <h2 id="session-title">会话保序、D011 直写快路径与生命周期状态机</h2>
+        <span class="section-kicker">ClientSession Coroutines</span>
+      </div>
+      <p class="intro">
+        <strong>非平凡机制：</strong>单客户端连接由同一 Worker 内的 <code>readerLoop</code>、<code>writerLoop</code> 与后端回复回调 <code>onBackendReply</code> 协作完成。
+        必须同时保证：① 后端回复与本地校验错误严格按请求 FIFO 交错；② D011 直写快路径绝不与 <code>writerLoop</code> 正在进行的部分写竞态；③ 异常退出或排空阶段无悬空指针、无内存无界堆积。
+      </p>
+      <dl class="contract-bar">
+        <div><dt>入口与接口</dt><dd><code>ClientSession::start()</code> 启动双协程；实现 <code>ReplySink::onBackendReply / onBackendFailure</code></dd></div>
+        <div><dt>输入 / 输出</dt><dd>输入：客户端 TCP RESP2 请求帧流；输出：按原请求顺序回写的后端回复与本地 <code>-ERR</code></dd></div>
+        <div><dt>关键限额与契约</dt><dd>单轮解析预算 <code>max_pipeline_commands_per_read</code>（1M，用尽则 <code>co_poll(1ms)</code> 让出）；待回写上限 <code>max_client_output_bytes</code>（64 MiB）</dd></div>
+      </dl>
+
       <figure>
         <div class="stage plate">
-          <svg class="drawing" viewBox="0 0 1040 310" role="img" aria-labelledby="seq-title seq-desc">
-            <title id="seq-title">流水线 PING、AUTH、PING 的一种执行时序</title>
-            <desc id="seq-desc">会话将首条 PING 转发。AUTH 被本地拒绝，读协程等待首条 PONG 进入输出队列，然后排入错误并处理末条 PING。客户端依次收到 PONG、错误、PONG。</desc>
-            <path class="lifeline" d="M112 48V287M478 48V287M892 48V287"/>
-            <g text-anchor="middle"><text x="112" y="32" class="title">客户端</text><text x="478" y="32" class="title">ClientSession</text><text x="892" y="32" class="title">后端通道 / Redis</text></g>
-            <path class="edge" d="M112 86H478"/><text x="140" y="76" class="label">发送 PING、AUTH、PING</text>
-            <path class="edge" d="M478 117H892"/><text x="500" y="107" class="label">提交前缀 PING</text>
-            <path class="edge branch" d="M478 127H436V167H478"/><text x="201" y="153" class="label">拒绝 AUTH，等前序回复</text>
-            <path class="return" d="M892 173H478"/><text x="624" y="163" class="label">首条 PONG 入队</text>
-            <text x="498" y="197" class="sub">会话将本地 -ERR 排在 PONG 之后</text>
-            <path class="edge" d="M478 230H892"/><text x="631" y="220" class="label">提交末条 PING</text>
-            <path class="return" d="M892 266H478"/><text x="626" y="256" class="label">末条 PONG 入队</text>
-            <path class="return" d="M478 286H112"/><text x="140" y="275" class="label">依序收到 PONG、-ERR、PONG</text>
+          <svg id="svg-session-seq" class="drawing" viewBox="0 0 1096 448" role="img" aria-labelledby="seq-title seq-desc">
+            <title id="seq-title">流水线 PING、AUTH、PING 的保序协作与 D011 直写快路径时序图</title>
+            <desc id="seq-desc">客户端连续发送 PING、AUTH、PING。读协程扫描合法前缀并遇 AUTH 中断，先提交前缀 PING，再消费被拒 AUTH 帧并通过 reply_signal_ 阻塞等待前序在途回复归零。首条 PONG 到达时由 BackendChannel 读协程同步回调 ClientSession::onBackendReply，归零并唤醒读协程（协作入就绪队列不立即切栈），随后在同一回调内按 D011 守卫直接非阻塞回写首条 PONG。后端读协程让出后，会话读协程醒来排入本地错误并继续提交末条 PING，最终由写协程合并回写错误与末条 PONG，保证严格 FIFO。</desc>
+
+            <!-- Lifelines -->
+            <g id="seq-lifelines">
+              <rect class="shape" x="24" y="14" width="168" height="40" rx="5"/>
+              <text class="title-sm" x="108" y="39" text-anchor="middle">客户端 TCP</text>
+              <line class="lifeline" x1="108" y1="54" x2="108" y2="430"/>
+
+              <rect class="shape focus-box" x="258" y="14" width="218" height="40" rx="5"/>
+              <text class="title-sm" x="367" y="39" text-anchor="middle">ClientSession::readerLoop</text>
+              <line class="lifeline" x1="367" y1="54" x2="367" y2="430"/>
+
+              <rect class="shape" x="528" y="14" width="218" height="40" rx="5"/>
+              <text class="title-sm" x="637" y="39" text-anchor="middle">ClientSession::writerLoop</text>
+              <line class="lifeline" x1="637" y1="54" x2="637" y2="430"/>
+
+              <rect class="shape" x="784" y="14" width="292" height="40" rx="5"/>
+              <text class="title-sm" x="930" y="39" text-anchor="middle">BackendChannel::readerLoop / Redis</text>
+              <line class="lifeline" x1="930" y1="54" x2="930" y2="430"/>
+            </g>
+
+            <!-- D011 fast-path highlight band -->
+            <g id="seq-d011-band">
+              <rect x="24" y="218" width="1052" height="68" rx="6" fill="var(--accent-soft)" stroke="var(--accent-border)" stroke-dasharray="5 3" stroke-width="1.2"/>
+              <text class="badge-txt" x="36" y="235">D011 直写快路径（仍在 BackendChannel::readerLoop 回调中执行）：state_==State::kOpen &amp;&amp; pending_replies_==0 &amp;&amp; client_out_.empty() &amp;&amp; client_out_bytes_==0</text>
+            </g>
+
+            <!-- Sequence Steps -->
+            <g id="seq-steps">
+              <!-- 1 -->
+              <path class="edge" d="M108 82 H361"/>
+              <text class="label" x="234" y="73" text-anchor="middle">① 流水线发送 PING、AUTH、PING</text>
+
+              <!-- 2 -->
+              <path class="edge" d="M367 116 H924"/>
+              <text class="label" x="646" y="107" text-anchor="middle">② 扫描前缀并在 validate(AUTH) 拒绝处中断 → submitBatch(PING) · pending_replies_ = 1</text>
+
+              <!-- 3 -->
+              <path class="cond-edge" d="M367 132 H424 V162 H373"/>
+              <text class="label-muted" x="434" y="151">③ 消费被拒 AUTH 帧，调用 reply_signal_.wait() 挂起等待前序归零</text>
+
+              <!-- 4 -->
+              <path class="cond-edge" d="M930 198 H373"/>
+              <text class="label-accent" x="652" y="188" text-anchor="middle">④ 首条 PONG 触发同步回调 onBackendReply → pending_replies_→0、解除亲和、notify(reply_signal_) 入就绪队列</text>
+
+              <!-- 5 (D011 direct write from BackendChannel callback context) -->
+              <path class="reply-edge" d="M930 262 H114"/>
+              <text class="label-accent" x="522" y="253" text-anchor="middle">⑤ 同步直写：tryWrite 直接回写首条 PONG 给客户端（跳过 writerLoop 唤醒）</text>
+              <text class="sub" x="36" y="280">若仅部分写出 → 记录 front_write_offset_ 并入 client_out_ 交由 writerLoop 续写；随后后端读协程让出</text>
+
+              <!-- 6 -->
+              <path class="edge" d="M367 316 H631"/>
+              <text class="label" x="499" y="307" text-anchor="middle">⑥ 读协程恢复执行 → enqueueOutput(-ERR) + output_signal_.notify()</text>
+
+              <!-- 7 -->
+              <path class="edge" d="M367 350 H924"/>
+              <text class="label" x="646" y="341" text-anchor="middle">⑦ 继续解析并提交末条 PING · pending_replies_ = 1</text>
+
+              <!-- 8 -->
+              <path class="reply-edge" d="M930 384 H643"/>
+              <text class="label-accent" x="786" y="375" text-anchor="middle">⑧ 末条 PONG 回调入队 client_out_（输出非空/写忙不走直写）</text>
+
+              <!-- 9 -->
+              <path class="reply-edge" d="M637 418 H114"/>
+              <text class="label-accent" x="376" y="409" text-anchor="middle">⑨ writerLoop 合并写出（≤64 项）本地 -ERR、末条 PONG → 客户端严格按序收到 PONG → -ERR → PONG</text>
+            </g>
           </svg>
         </div>
-        <figcaption><span class="fignum">图 3</span>本地错误排在先前的后端回复之后。示例标出客户端看到的顺序，写协程可以分多次发送这些回复。</figcaption>
+        <figcaption><span class="fignum">图 3a</span><code>ClientSession</code> 读写协程与 <code>onBackendReply</code> 协作时序。<code>client_out_bytes_ == 0</code> 保证 <code>writerLoop</code> 当前无在途部分写，从结构上杜绝 D011 直写竞态（已由 TLA+ <code>Inv_DirectWriteExclusion</code> 穷举验证）。</figcaption>
       </figure>
-      <div class="notes">
-        <div><h3>命令校验失败</h3><p>完整帧的命令未知、被禁用或参数个数越界时，只消费该帧。会话排入错误后继续读。参数个数含命令名，具体选项和数据语义由 Redis 校验。</p></div>
-        <div><h3>协议错误或客户端半关闭</h3><p>会话停止读入，等待已提交命令的回复并排空输出。坏帧、超限单帧或 EOF 时的残帧会在最后收到协议错误。完整帧后的正常 EOF 直接排空关闭。</p></div>
-        <div><h3>读写失败、无可用通道或输出超限</h3><p>会话直接中止，解除回复归属、清空待写队列并关闭双向 I/O。待回写数据超过 max_client_output_bytes 时同样中止慢读会话，避免无界内存堆积。</p></div>
+
+      <figure>
+        <div class="stage plate">
+          <svg id="svg-session-state" class="drawing compact" viewBox="0 0 1080 232" role="img" aria-labelledby="sstate-title sstate-desc">
+            <title id="sstate-title">ClientSession 三态生命周期与资源清理状态机</title>
+            <desc id="sstate-desc">会话从 kOpen 启动；遇到协议错或客户端 EOF 进入 kDraining 排空前序回复后退出；遇到 I/O 失败、无可用通道、输出超过 64 MiB 或后端故障则立即进入 kAborted 脱离后端通道并唤醒双信号；双协程均退出后通过 finishLoop 延迟交由 Worker 销毁。</desc>
+
+            <g id="session-state-edges">
+              <path class="cond-edge" d="M262 84 H396"/>
+              <text class="label-muted" x="329" y="61" text-anchor="middle">协议错 / 正常或残帧 EOF</text>
+              <text class="label-muted" x="329" y="77" text-anchor="middle">shutdownRead()</text>
+
+              <path class="danger-edge" d="M262 156 H396"/>
+              <text class="label-danger" x="329" y="133" text-anchor="middle">读写错 / 无健康通道</text>
+              <text class="label-danger" x="329" y="149" text-anchor="middle">输出 &gt;64MiB / 后端故障</text>
+
+              <path class="danger-edge" d="M518 106 V128"/>
+              <text class="label-danger" x="620" y="121" text-anchor="middle">排空 I/O 错 / 后端故障 / 输出超限</text>
+
+              <path class="edge" d="M640 66 H778 V94"/>
+              <text class="label" x="712" y="57" text-anchor="middle">排空完成</text>
+
+              <path class="danger-edge" d="M640 166 H778 V142"/>
+              <text class="label-danger" x="712" y="182" text-anchor="middle">双协程退出</text>
+            </g>
+
+            <g id="session-state-nodes">
+              <rect class="shape ok-box" x="26" y="66" width="236" height="108" rx="7"/>
+              <text class="title" x="42" y="92">State::kOpen</text>
+              <text class="sub" x="42" y="114">读写双协程运行（active_loops_=2）</text>
+              <text class="sub" x="42" y="133">批提交 · 本地校验拒绝后继续读</text>
+              <text class="sub" x="42" y="152">满足条件可走 D011 直写快路径</text>
+
+              <rect class="shape focus-box" x="396" y="22" width="244" height="84" rx="7"/>
+              <text class="title" x="412" y="47">State::kDraining</text>
+              <text class="sub" x="412" y="68">读协程退出 · 等 pending_replies_=0</text>
+              <text class="sub" x="412" y="88">排空已提交回复与可选 final_error_</text>
+
+              <rect class="shape danger-box" x="396" y="128" width="244" height="84" rx="7"/>
+              <text class="title" x="412" y="153">State::kAborted</text>
+              <text class="sub" x="412" y="174">立即 detachOwner + 清 client_out_</text>
+              <text class="sub" x="412" y="194">shutdown(RDWR) · 唤醒双信号</text>
+
+              <rect class="shape" x="778" y="64" width="274" height="108" rx="7"/>
+              <text class="title" x="794" y="90">finishLoop() 延迟回收</text>
+              <text class="sub" x="794" y="112">等待 --active_loops_ == 0</text>
+              <text class="sub" x="794" y="131">再次 detachOwner + close(fd)</text>
+              <text class="sub" x="794" y="150">入 Worker::finished_sessions_ 销毁</text>
+            </g>
+          </svg>
+        </div>
+        <figcaption><span class="fignum">图 3b</span><code>ClientSession</code> 状态迁移与终止收口。无论正常排空还是异常中止，退出后绝不残留悬空 <code>ReplySink*</code>（对应 TLA+ <code>Inv_NoDanglingOwnerAfterFinish</code> 与 <code>Live_DrainOrAbortTerminates</code>）。</figcaption>
+      </figure>
+
+      <div class="links">
+        <a href="include/redis_proxy/client_session.h">client_session.h</a>
+        <a href="src/client_session.cpp">client_session.cpp</a>
+        <a href="src/command_rules.cpp">command_rules.cpp</a>
+        <a href="tests/client_session_test.cpp">会话顺序与失败测试</a>
+        <a href="tests/command_rules_test.cpp">命令白名单测试</a>
+        <a href="DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦">直写快路径 D011</a>
       </div>
-      <div class="links"><a href="src/client_session.cpp">ClientSession 读写与关闭</a><a href="src/command_rules.cpp">CommandRules::Default / validate</a><a href="tests/client_session_test.cpp">顺序与失败用例</a><a href="tests/command_rules_test.cpp">白名单用例</a></div>
     </section>
 
+    <!-- ==================== 4. 后端复用、D008 合写与重连状态机 ==================== -->
     <section class="section" id="backend" aria-labelledby="backend-title">
-      <h2 id="backend-title">共享后端连接如何分发回复</h2>
-      <p class="intro">每个 Worker 的 <code>BackendPool::submit</code> 接收会话、原始帧切片和命令数。会话仍有待收回复时沿用原通道。收齐后，下次提交从 1–4 条通道中选取健康且未完成命令数最少的一条。</p>
+      <div class="section-head">
+        <h2 id="backend-title">后端连接复用、D008 合写与通道故障恢复</h2>
+        <span class="section-kicker">BackendPool &amp; BackendChannel</span>
+      </div>
+      <p class="intro">
+        <strong>非平凡机制：</strong>多个客户端会话复用同一 Worker 下的 1–4 条后端 TCP 连接。通道需在不额外等待凑批的前提下合并 <code>writev</code> 系统调用、
+        在写协程让出前原子发布 <code>pending_queue_</code> 槽位、支持已退出会话安全撤回未写批次并丢弃已发出批次的迟到回复，同时防止空闲连接被 <code>read_timeout_ms</code> 误杀。
+      </p>
+      <dl class="contract-bar">
+        <div><dt>入口与选路规则</dt><dd><code>BackendPool::submit(owner, current, bytes, count)</code>；在途沿用 <code>current</code>，归零后选健康且 <code>queued_commands_</code> 最少的通道</dd></div>
+        <div><dt>输出与回调</dt><dd>按 Redis 线序逐帧调用 <code>ReplySink::onBackendReply</code>；通道故障时去重调用 <code>onBackendFailure</code></dd></div>
+        <div><dt>一致性红线</dt><dd>写协程 <code>tryWrite</code> 零让出，先发布槽位再 <code>writeRemaining</code>；故障通道严禁自动重放已触及发送路径的批次</dd></div>
+      </dl>
+
       <figure>
         <div class="stage">
-          <div class="track" role="group" aria-label="共享通道的发送队列、回复位置和脱离后的回复分发示例">
-            <div class="track-row"><strong>write_queue_</strong><div class="slots"><span class="slot">A ×2</span><span class="slot live">B ×1</span></div><p>会话 A 提交两条，B 随后提交一条。每批带有归属、请求字节和命令数。</p></div>
-            <div class="track-row"><strong>pending_queue_</strong><div class="slots"><span class="slot">A ×2</span><span class="slot live">B ×1</span></div><p>一次 writev 可写入 A、B 两批。写协程让出前登记已触及的批次。若只写到 A 的中途，继续写完 A，B 仍可撤回。</p></div>
-            <div class="track-row"><strong>A 中止并解除关联</strong><div class="slots"><span class="slot empty">∅ ×2</span><span class="slot live">B ×1</span></div><p>已开始批次保留回复位置，清除 A 的指针。仍在发送队列里属于 A 的批次可直接移除。</p></div>
-            <div class="track-row"><strong>dispatchReply</strong><div class="slots"><span class="slot empty">∅</span><span class="slot empty">∅</span><span class="slot live">B</span></div><p>读协程逐帧消费队首位置。前两帧被丢弃，第三帧通过 onBackendReply 交给 B（无后续在途回复且输出空闲时直接非阻塞写出，部分写或排队时交由写协程续写）。</p></div>
+          <div class="track" role="group" aria-label="D008 跨批合写与会话脱离后的回复流对齐演化">
+            <div class="track-row">
+              <strong>1. write_queue_</strong>
+              <div class="slots"><span class="slot">A ×2</span><span class="slot live">B ×1</span><span class="slot">C ×1</span></div>
+              <p>多会话向同一通道提交批次，每批记录 <code>owner</code>、<code>BufferChain</code> 切片与命令数，同步累加 <code>queued_commands_</code> 并唤醒写协程。</p>
+            </div>
+            <div class="track-row">
+              <strong>2. D008 非阻塞合写</strong>
+              <div class="slots"><span class="slot">A ×2</span><span class="slot live">B ×1</span><span class="slot">→ pending</span></div>
+              <p>队内 &gt;1 批时合并最多 64 批执行一次零让出 <code>tryWrite(writev)</code>；在任何让出前将已触及的批次推入 <code>pending_queue_</code>（含 <code>sent_at</code>）。短写时仅续写当前部分批，未触及的 C 仍留在 <code>write_queue_</code> 可撤回。</p>
+            </div>
+            <div class="track-row">
+              <strong>3. A 退出 detachOwner</strong>
+              <div class="slots"><span class="slot empty">∅ ×2</span><span class="slot live">B ×1</span></div>
+              <p>未离开 <code>write_queue_</code> 的 A 批次直接擦除并扣减 <code>queued_commands_</code>；已进入 <code>pending_queue_</code> 的 A 批次保留回复槽位但置 <code>owner = nullptr</code>，维持与 Redis 回复流的精确对齐。</p>
+            </div>
+            <div class="track-row">
+              <strong>4. dispatchReply 分发</strong>
+              <div class="slots"><span class="slot empty">丢弃</span><span class="slot empty">丢弃</span><span class="slot live">→ B</span></div>
+              <p><code>readerLoop</code> 用单轨 O(1) <code>nextReplyFrame</code> 切分每帧回复，按 <code>pending_queue_</code> 队首顺序消耗槽位：前 2 帧因 <code>owner == nullptr</code> 丢弃，第 3 帧交给 B（无剩余待回包时解除 B 的通道亲和）。</p>
+            </div>
           </div>
         </div>
-        <figcaption><span class="fignum">图 4</span>Redis 按该 TCP 连接上的命令顺序回复。即使原会话已经退出，也要消费它的回复位置，才能把后续回复交给正确的客户端。</figcaption>
+        <figcaption><span class="fignum">图 4a</span>共享后端通道的队列交接与脱离丢弃机制（D008）。即使原会话已经关闭，通道也必须消费其占用的回复槽位，才能杜绝跨会话串包。</figcaption>
       </figure>
-      <div class="notes">
-        <div><h3>选路所用的计数</h3><p>每条通道的未完成数包括等待写入和已经开始写、仍待回复的命令。会话的最后一帧后端回复到达时就解除绑定，此时客户端套接字可能仍在回写。</p></div>
-        <div id="reconnect"><h3>故障与重连</h3><p>Redis 读写失败、坏回复或多余回复会关闭该通道并清空两队列。每个受影响的会话收到一次失败通知。读写循环退出后，通道关闭 fd、清掉残帧，等待约 100 ms 再尝试连接。</p></div>
-        <div><h3>重连期间的请求</h3><p>其他健康通道可继续接受未绑定的会话。提交失败会立即中止当前会话。重连成功只接收新批次，断线前发出的写命令可能已在 Redis 执行。</p></div>
+
+      <figure id="reconnect">
+        <div class="stage plate">
+          <svg id="svg-channel-state" class="drawing compact" viewBox="0 0 1140 274" role="img" aria-labelledby="cstate-title cstate-desc">
+            <title id="cstate-title">BackendChannel 四态生命周期、空闲读超时与故障重连状态机</title>
+            <desc id="cstate-desc">后端通道在 kStopped、kConnecting、kReady、kClosing 四态间迁移。仅 kReady 接受提交并运行读写双协程；空闲连接跨过 read_timeout_ms 保持 kReady 不断开；发生 I/O 故障、坏回复、多余回复或在途超时后进入 kClosing 清空双队列并通知受影响会话中止，待读协程退出后关 fd 并在非 stop 状态下休眠 100ms 后台重连。</desc>
+
+            <g id="ch-edges">
+              <!-- Stopped -> Connecting -->
+              <path class="edge" d="M176 120 H266"/>
+              <text class="label" x="221" y="109" text-anchor="middle">start()</text>
+
+              <!-- Connecting -> Ready -->
+              <path class="edge" d="M452 120 H584"/>
+              <text class="label" x="518" y="109" text-anchor="middle">connectOnce() OK</text>
+
+              <!-- Connecting self-retry on fail -->
+              <path class="async-edge" d="M334 78 V46 H392 V78"/>
+              <text class="label-async" x="363" y="36" text-anchor="middle">建连失败 → 100ms 重试</text>
+
+              <!-- Connecting -> Stopped -->
+              <path class="cond-edge" d="M316 164 V208 H98 V164"/>
+              <text class="label-muted" x="207" y="224" text-anchor="middle">stop_requested_ == true</text>
+
+              <!-- Ready idle read timeout self-loop -->
+              <path class="cond-edge" d="M642 66 V32 H760 V66"/>
+              <text class="label-ok" x="701" y="22" text-anchor="middle" style="fill: var(--ok); font-weight: 600;">空闲跨 read_timeout_ms 保持存活；在途按 max(sent_at, last_read_at) 续算</text>
+
+              <!-- Ready -> Closing -->
+              <path class="danger-edge" d="M816 120 H936"/>
+              <text class="label-danger" x="876" y="96" text-anchor="middle">I/O 错 / 坏回复</text>
+              <text class="label-danger" x="876" y="112" text-anchor="middle">在途超时 / stop</text>
+
+              <!-- Closing -> Connecting (100ms backoff) -->
+              <path class="async-edge" d="M1018 174 V242 H374 V164"/>
+              <text class="label-async" x="704" y="258" text-anchor="middle">reader_done_ 后 close(fd) + 清 redis_in_ → !stop_requested_ 时 co_poll(100ms) 后台重连（不重放）</text>
+
+              <!-- Closing -> Stopped -->
+              <path class="cond-edge" d="M1066 174 V218 H98 V164" style="opacity: 0.55;"/>
+            </g>
+
+            <g id="ch-nodes">
+              <rect class="shape" x="20" y="76" width="156" height="88" rx="7"/>
+              <text class="title" x="34" y="103">kStopped</text>
+              <text class="sub" x="34" y="123">初始态 / 停止完成态</text>
+              <text class="sub" x="34" y="143">仅此态允许安全析构</text>
+
+              <rect class="shape" x="266" y="78" width="186" height="86" rx="7"/>
+              <text class="title" x="280" y="104">kConnecting</text>
+              <text class="sub" x="280" y="124">非阻塞建连 Redis</text>
+              <text class="mono-sub" x="280" y="144">connect_timeout_ms</text>
+
+              <rect class="shape ok-box" x="584" y="66" width="232" height="108" rx="7"/>
+              <text class="title" x="600" y="92">kReady（唯一健康态）</text>
+              <text class="sub" x="600" y="113">派生 readerLoop + 运行 writerLoop</text>
+              <text class="sub" x="600" y="132">可被 BackendPool::select 选中</text>
+              <text class="sub" x="600" y="152">多余回复（pending 空）触发断连</text>
+
+              <rect class="shape danger-box" x="936" y="66" width="184" height="108" rx="7"/>
+              <text class="title" x="950" y="92">kClosing</text>
+              <text class="sub" x="950" y="112">shutdown() + 清双队列</text>
+              <text class="sub" x="950" y="131">去重通知会话中止</text>
+              <text class="sub" x="950" y="150">等待 reader_done_ 汇合</text>
+            </g>
+          </svg>
+        </div>
+        <figcaption><span class="fignum">图 4b</span><code>BackendChannel</code> 状态机与重连边界。空闲读超时保护（<code>e0b1832</code>）确保静默连接不会在下一批新请求到达时被过期的 <code>read_timeout_ms</code> 误杀；故障通道清理完毕后自动后台重连，只承接后续新提交。</figcaption>
+      </figure>
+
+      <div class="links">
+        <a href="include/redis_proxy/backend_pool.h">backend_pool.h</a>
+        <a href="src/backend_pool.cpp">backend_pool.cpp</a>
+        <a href="include/redis_proxy/backend_channel.h">backend_channel.h</a>
+        <a href="src/backend_channel.cpp">backend_channel.cpp</a>
+        <a href="DECISIONS.md#d008-合并同一后端通道中已排队的写入">合写决策 D008</a>
+        <a href="tests/backend_channel_test.cpp">短写、脱离与重连测试</a>
+        <a href="tests/backend_pool_test.cpp">选路测试</a>
       </div>
-      <div class="links"><a href="src/backend_pool.cpp">BackendPool::select</a><a href="src/backend_channel.cpp">BackendChannel 队列与连接循环</a><a href="DECISIONS.md#d008-合并同一后端通道中已排队的写入">合写与短写决策</a><a href="include/redis_proxy/backend_channel.h">ReplySink 与线程归属</a><a href="tests/backend_channel_test.cpp">脱离与重连用例</a><a href="tests/backend_pool_test.cpp">选路用例</a></div>
     </section>
 
+    <!-- ==================== 5. 协议解析、缓冲区与协程 I/O ==================== -->
     <section class="section" id="buffers" aria-labelledby="buffers-title">
-      <h2 id="buffers-title">协议解析与缓冲区归属</h2>
-      <p class="intro">会话和通道都从所属 Worker 的块池取内存。<code>RespParser</code> 在输入缓冲区上识别帧边界，转发时由切片保留原始字节，最后一个引用释放后才回收块。</p>
+      <div class="section-head">
+        <h2 id="buffers-title">单轨 O(1) RESP 解析、零拷贝缓冲与协程 I/O</h2>
+        <span class="section-kicker">Parser · Buffer · CoSocket</span>
+      </div>
+      <p class="intro">
+        <strong>非平凡机制：</strong>请求与回复两侧统一为 O(1) 内存迭代式帧边界扫描（无 AST、无临时堆分配），并通过 Worker 私有块池 + 引用计数切片将原始网络字节零拷贝穿透到对端套接字；
+        底层 <code>CoSocket</code> 结合 <code>libco</code> 持久 <code>FdWatcher</code>、<code>dlsym(RTLD_NEXT)</code> 原始读写与 ARM64 汇编上下文切换，消除热路径上的 <code>poll</code>/<code>kevent</code> 增删与 <code>swapcontext</code> 开销。
+      </p>
+
       <figure>
         <div class="stage">
-          <div class="flow">
-            <div class="box"><strong>CoSocket → IoBuffer</strong><span>readSome 把字节读入可写块。半帧留在缓冲区，后续读取继续补齐。</span></div>
-            <div class="hop">readableView<b aria-hidden="true">→</b></div>
-            <div class="box"><strong>RespParser</strong><span>单块提供连续视图，跨块时增量线性化并在清空后释放超大临时缓冲。请求与回复（含大数组与嵌套回复）均采用单一 O(1) 内存迭代扫描，无临时堆分配。</span></div>
-            <div class="hop">slicePrefix<b aria-hidden="true">→</b></div>
-            <div class="box"><strong>BufferChain → CoSocket</strong><span>从输入移走已消费前缀，内联最多 2 个引用计数切片减少堆分配。单切片直接 write，多切片用 writev 写出并处理部分写入。</span></div>
-          </div>
+          <ol class="flow">
+            <li class="box">
+              <strong>1. CoSocket → IoBuffer</strong>
+              <span><code>readSome()</code> 直接读入 <code>BlockPool</code> 分配的 32 KiB <code>BufferBlock</code>；短读（<code>n &lt; writable</code>）后下次调用设 <code>wait_first=true</code> 避免多余 <code>read → EAGAIN</code>；单热块清空且 <code>refcount==1</code> 时原地 <code>reset()</code> 复用。</span>
+              <span class="tag">Worker 私有 BlockPool（空闲缓存 ≤256 块）</span>
+            </li>
+            <li class="hop">readableView<b aria-hidden="true">→</b></li>
+            <li class="box focus">
+              <strong>2. RespParser 单轨 O(1) 扫描</strong>
+              <span>单块直接提供零拷贝连续视图，跨块时增量线性化（清空且容量 &gt;64 KiB 立即释放）。请求侧 <code>ScanCommandFrame</code> 与回复侧 <code>ScanReplyFrame</code> 均用 32B 短头内联换行扫描（<code>FindLf</code>）；回复侧另用固定栈数组迭代解析嵌套数组（默认 <code>max_depth=8</code>，硬顶 <code>kMaxParserDepth=128</code>），无 <code>UnpackOne</code>/<code>scratch_</code> 堆倍增。</span>
+              <span class="tag">D014 单轨零堆分配</span>
+            </li>
+            <li class="hop">slicePrefix<b aria-hidden="true">→</b></li>
+            <li class="box">
+              <strong>3. BufferChain → CoSocket 写出</strong>
+              <span><code>slicePrefix()</code> 保留引用计数 <code>BufferSlice</code>（<code>BufferChain</code> 内联 2 个切片避免小帧堆分配），末引用释放时才回收块。单切片走 <code>dlsym(RTLD_NEXT)</code> 原始 <code>write</code> 绕过 libco hook，多切片 <code>writev</code>（≤64 iovec），跨部分写按总 <code>write_timeout_ms</code> 截止。</span>
+              <span class="tag">零拷贝切片穿透</span>
+            </li>
+          </ol>
         </div>
-        <figcaption><span class="fignum">图 5</span>请求侧提取命令名和参数数量，回复侧按完整 RESP 帧切分，两侧都使用原始帧字节转发。</figcaption>
+        <figcaption><span class="fignum">图 5</span>字节流在 Worker 内的生命周期。解析器只校验帧边界与安全限额，原始帧字节从输入块经切片直达输出套接字。</figcaption>
       </figure>
+
       <div class="notes">
-        <div><h3>解析上限与调度</h3><p>两侧解析器均限制 bulk 长度、数组元素数、嵌套深度与单帧大小，全程零临时堆分配。命令规则通过定长 ASCII 哈希表校验。每轮解析预算用尽且已有剩余字节时，会话让出调度，再继续处理缓冲区。</p></div>
-        <div><h3>套接字等待与协程通知</h3><p>CoSocket 在非阻塞 I/O 需要等待时使用 libco 的持久 FdWatcher（避免每轮 poll 探测与滤器增删），单切片读写经 dlsym(RTLD_NEXT) 直调原始 read/write 绕过 hook，ARM64 下采用原生汇编切换上下文。CoroutineSignal 唤醒等输出、等前序回复或等写批次的协程。配置的超时作用于相应套接字等待。</p></div>
-        <div><h3>依赖边界</h3><p>cpp_util 的 conn_util 提供端点、套接字工具与 FdNotifier，redis 库提供 RESP 编码。libco 调度 Worker 协程。jemalloc 是构建时可选的内存分配器。</p></div>
+        <div class="note-card">
+          <h3>安全限额对称校验</h3>
+          <p>客户端请求侧限制 <code>max_bulk_bytes</code>（512 MiB）、<code>max_array_elements</code>（1M）、<code>max_depth</code>（8）与 <code>max_request_bytes</code>（512 MiB）；后端回复侧帧上限为 <code>max(max_request_bytes, max_bulk_bytes, max_client_output_bytes) + 64</code>，防止畸形大帧耗尽内存。</p>
+        </div>
+        <div class="note-card">
+          <h3>libco 持久 FdWatcher 与 ARM64 切换</h3>
+          <p><code>CoSocket</code> 持持久 <code>co::FdWatcher</code>，省去每轮 <code>co_poll</code> 探测与 <code>kevent(ADD/DEL)</code>；<code>thirdparty/libco</code> 在 ARM64 采用汇编 <code>coctx_swap</code> 替代 POSIX <code>swapcontext</code>；macOS 上每次成功读累加线程局部 <code>g_thread_read_events</code> 供 Worker 批合并决策。</p>
+        </div>
+        <div class="note-card">
+          <h3>CoroutineSignal 粘性唤醒语义</h3>
+          <p>同一 Worker 内协程通过 <code>CoroutineSignal</code> 协调等待输出、前序回复或后端写批次：<code>notify()</code> 先置粘性标志 <code>pending_=true</code> 再唤醒 <code>CoCond</code>，<code>wait()</code> 见到 <code>pending_</code> 直接消费返回，避免先通知后等待的丢唤醒死锁。</p>
+        </div>
       </div>
-      <div class="links"><a href="src/resp_parser.cpp">RESP 解析与限制</a><a href="src/buffer.cpp">块与切片</a><a href="src/co_socket.cpp">CoSocket</a><a href="src/coroutine_signal.cpp">CoroutineSignal</a><a href="tests/resp_parser_test.cpp">解析边界用例</a><a href="DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化">热路径优化 D010</a><a href="DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦">批合并与直写 D011</a><a href="CMakeLists.txt">构建依赖</a></div>
+
+      <div class="links">
+        <a href="src/resp_parser.cpp">resp_parser.cpp</a>
+        <a href="src/buffer.cpp">buffer.cpp</a>
+        <a href="src/co_socket.cpp">co_socket.cpp</a>
+        <a href="src/coroutine_signal.cpp">coroutine_signal.cpp</a>
+        <a href="tests/resp_parser_test.cpp">解析边界测试</a>
+        <a href="tests/buffer_test.cpp">缓冲池测试</a>
+        <a href="DECISIONS.md#d010-libco-原生-arm64-切换持久-fdwatcher-与双端热路径优化">热路径优化 D010</a>
+        <a href="DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化">单轨解析 D014</a>
+      </div>
     </section>
+
+    <!-- ==================== 6. 独立固定速率压测客户端 ==================== -->
     <section class="section" id="benchmark" aria-labelledby="benchmark-title">
-      <h2 id="benchmark-title">固定速率压测客户端</h2>
-      <p class="intro">操作者指定地址、命令和总 QPS。工具每秒报告发送、完成、失败、跳过与在途数量，并计算每条已发请求的时延。</p>
-      <figure><div class="stage"><div class="flow">
-        <div class="box"><strong>共享原子令牌桶</strong><span>全部连接就绪后按全局 QPS 计时，桶容量为 5 ms 的目标请求量，向上取整。一次原子更新结算过期和本批领取的份额。</span></div>
-        <div class="hop">按空闲容量领取<b aria-hidden="true">←</b></div>
-        <div class="box"><strong>I/O 工作线程</strong><span>macOS 用 kevent64（零超时走 KEVENT_FLAG_IMMEDIATE）持续监听本线程套接字，其他平台用 POSIX poll 直接等待就绪，全平台不链接 libco 与 redis_proxy_core，支持 --no-coalesce（macOS）与跨平台 --busy-poll-us。空闲连接按 --cmd 模板发包，回复端以 O(1) 内存流式解析并写入稀疏重置的原生纳秒直方图（输出 avg_ns / p50_ns / p99_ns / p999_ns / p9999_ns / max_ns）。</span></div>
-        <div class="hop">RESP2<b aria-hidden="true">⇄</b></div>
-        <div class="box"><strong>代理或 Redis</strong><span>直接执行 --cmd 所指定的 RESP2 命令（如 PING、GET、SET、HMSET、HGETALL）。任意非错误 RESP2 回复计成功，顶层 - 错误计入 reply_errors。</span></div>
-      </div></div>
-      <figcaption>主线程管理开始、停止和排空，结算未领取的额度，合并各线程的同秒计数和时延直方图。工作线程用套接字事件和下一枚令牌的到期时间安排收发。</figcaption></figure>
-      <div class="links"><a href="proxy-benchmark/main.cpp">运行阶段与输出</a><a href="proxy-benchmark/workload.cpp">命令模板与占位符</a><a href="proxy-benchmark/worker.cpp">工作线程与事件等待</a><a href="proxy-benchmark/connection.cpp">连接收发与流式解析</a><a href="proxy-benchmark/metrics.cpp">令牌桶与统计</a><a href="DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度">共享限速决策</a><a href="DECISIONS.md#d007-macos-压测线程持续监听套接字">事件监听决策</a><a href="DECISIONS.md#d011-macos-自适应事件批合并回包直写快路径与压测器去-hook-解耦">批合并与去 hook D011</a><a href="DECISIONS.md#d012-压测客户端统一为---cmd-模板与单一流式回复解析">统一 --cmd D012</a><a href="DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化">全平台解耦与单轨简化 D014</a><a href="README.md#固定-qps-压测">命令行契约</a></div>
+      <div class="section-head">
+        <h2 id="benchmark-title">独立固定速率压测客户端（proxy-benchmark）</h2>
+        <span class="section-kicker">Companion Load Generator</span>
+      </div>
+      <p class="intro">
+        <strong>非平凡机制：</strong>独立进程，全平台不链接 <code>libco</code>、<code>redis_proxy_core</code> 与 <code>redis_resp</code>，可指向 <code>redis_proxy</code> 或直连 <code>Redis</code> 做同机对照。
+        通过缓存行隔离的无锁原子令牌桶、线程独占连接池、O(1) 空闲环形队列、平台最优事件轮询（macOS <code>kevent64</code> / 非 Apple <code>::poll</code>）与稀疏重置的原生纳秒直方图，在固定到达速率下精确统计发送、成功、失败、跳过与尾延迟。
+      </p>
+      <dl class="contract-bar">
+        <div><dt>入口与必填参数</dt><dd><code>proxy-benchmark --server IPv4:port --cmd TEMPLATE --qps N</code>（禁止通配地址 <code>0.0.0.0</code>；已移除 <code>--command</code> / <code>--max-inflight</code>）</dd></div>
+        <div><dt>流水线与空闲复用</dt><dd>计时前建好全部 <code>--clients</code> 条 TCP 连接；仅空闲连接按需领取最多 <code>--pipeline-len</code>（默认 1）条，整批回齐才重返空闲</dd></div>
+        <div><dt>结算与核对守恒</dt><dd>每秒实时刷新并最终输出 <code>summary</code>，强制校验 <code>planned = success + failed + dropped</code> 且 <code>failed = timeouts + disconnected + reply_errors</code></dd></div>
+      </dl>
+
+      <div class="stage-strip" aria-label="proxy-benchmark 主线程阶段状态流转">
+        <strong>RunState::stage 阶段流转：</strong>
+        <span class="stage-node">Prepare（建齐全部 TCP 连接）</span>
+        <span class="stage-arrow">→</span>
+        <span class="stage-node active">Measure（固定 QPS 领取与实时秒报）</span>
+        <span class="stage-arrow">→</span>
+        <span class="stage-node">Drain（停发新单，等待在途回齐或超时）</span>
+        <span class="stage-arrow">→</span>
+        <span class="stage-node">Finish（汇总结算 summary）</span>
+        <span class="stage-arrow">/</span>
+        <span class="stage-node abort">Abort（建连失败或异常中止）</span>
+      </div>
+
+      <figure>
+        <div class="stage plate">
+          <svg id="svg-benchmark" class="drawing" viewBox="0 0 1160 412" role="group" aria-labelledby="bench-title bench-desc">
+            <title id="bench-title">proxy-benchmark 并发限速、事件轮询与统计聚合架构</title>
+            <desc id="bench-desc">主线程驱动阶段切换并通过 wake() 唤醒各 I/O 工作线程，定期淘汰过期令牌并在 Reports 中按秒合并 T+1 生产者的窗口统计。所有 I/O 线程按空闲连接容量从缓存行隔离的共享原子 TokenBucket 无锁批量领取额度，经 Workload 模板原地替换占位符并由 Connection 发送与 O(1) 流式解析回复，最后按纳秒直方图汇总。</desc>
+
+            <g id="bench-edges">
+              <!-- Main -> TokenBucket (drop expired / discardThrough) -->
+              <path class="cond-edge" d="M262 72 H330"/>
+              <text class="label-muted" x="296" y="62" text-anchor="middle">结算过期</text>
+
+              <!-- Main -> Workers (stage wake) -->
+              <path class="edge" d="M262 168 H330"/>
+              <text class="label" x="296" y="158" text-anchor="middle">阶段 wake()</text>
+
+              <!-- Workers -> TokenBucket (CAS claim) -->
+              <path class="edge" d="M498 150 V116"/>
+              <text class="label" x="506" y="137">无锁 CAS 批量领取</text>
+
+              <!-- TokenBucket -> Workers (Grant) -->
+              <path class="reply-edge" d="M674 116 V150"/>
+              <text class="label-accent" x="682" y="137">Grant(可用/过期)</text>
+
+              <!-- Workers -> Reports (publish Window) -->
+              <path class="reply-edge" d="M330 304 H262"/>
+              <text class="label-accent" x="296" y="294" text-anchor="middle">封口秒窗</text>
+
+              <!-- Workers -> Proxy / Redis -->
+              <path class="edge" d="M826 226 H906"/>
+              <text class="label" x="866" y="216" text-anchor="middle">RESP2 帧</text>
+              <path class="reply-edge" d="M906 258 H826"/>
+              <text class="label-accent" x="866" y="274" text-anchor="middle">流式回复</text>
+
+              <!-- Direct path dashed -->
+              <path class="async-edge" d="M826 336 H906"/>
+              <text class="label-async" x="866" y="326" text-anchor="middle">直连对照</text>
+            </g>
+
+            <!-- Main Thread Column -->
+            <g id="bench-main">
+              <rect class="shape" x="18" y="20" width="244" height="178" rx="7"/>
+              <text class="title" x="32" y="46">主线程 · 阶段与排空</text>
+              <text class="sub" x="32" y="68">控制 Prepare → Measure → Drain</text>
+              <text class="sub" x="32" y="87">RunState::cutoff() 原子固定首个</text>
+              <text class="sub" x="32" y="105">SIGINT 截断时刻（防输出阻塞）</text>
+              <text class="sub" x="32" y="126">主线程作为第 T+1 统计生产者</text>
+              <text class="sub" x="32" y="145">推进过期额度并调用 discardThrough</text>
+              <text class="mono-sub" x="32" y="174">唤醒：EVFILT_USER / FdNotifier</text>
+
+              <rect class="shape" x="18" y="220" width="244" height="172" rx="7"/>
+              <text class="title" x="32" y="246">Reports &amp; Output</text>
+              <text class="sub" x="32" y="268">收齐全部 T+1 份秒窗后对齐输出</text>
+              <text class="sub" x="32" y="288">原生纳秒 Histogram 稀疏合并/清零</text>
+              <text class="mono-sub" x="32" y="309">0..255 ns 精确 1 ns · 误差 &lt;0.78%</text>
+              <text class="mono-sub" x="32" y="329">avg_ns p50 p99 p999 p9999 max</text>
+              <text class="badge-ok" x="32" y="356">强制校验 planned == ok+fail+drop</text>
+            </g>
+
+            <!-- Shared TokenBucket -->
+            <g id="bench-bucket">
+              <rect class="shape focus-box" x="330" y="20" width="496" height="96" rx="7"/>
+              <text class="title" x="346" y="45">TokenBucket（共享无锁原子令牌桶）</text>
+              <text class="sub" x="346" y="66">alignas(128) 隔离 retired_ 游标防伪共享 · 桶容量 = ceil(5 ms × QPS)</text>
+              <text class="sub" x="346" y="85">64 位快路径消除常规 QPS 的 128 位除法 · 单次 CAS 同步结算领取与过期</text>
+              <text class="mono-sub" x="346" y="103">静态断言 std::atomic&lt;Count&gt;::is_always_lock_free</text>
+            </g>
+
+            <!-- Worker Thread Zone -->
+            <g id="bench-worker">
+              <rect class="shape" x="330" y="150" width="496" height="242" rx="7"/>
+              <text class="title" x="346" y="176">I/O 工作线程 × T（线程独占，零 libco / 零 redis_resp）</text>
+
+              <rect class="shape aside-box" x="346" y="190" width="464" height="90" rx="5"/>
+              <text class="title-sm" x="358" y="210">WorkerPoll · 跨平台原生事件循环</text>
+              <text class="sub" x="358" y="230">macOS：kevent64(IMMEDIATE) + QOS_CLASS_USER_INTERACTIVE</text>
+              <text class="sub" x="358" y="249">macOS Coalescer：50–100 µs 受 wake_at 裁剪（--no-coalesce 关闭）</text>
+              <text class="sub" x="358" y="268">非 Apple：POSIX ::poll + FdNotifier；全平台支持 --busy-poll-us N</text>
+
+              <rect class="shape aside-box" x="346" y="290" width="464" height="90" rx="5"/>
+              <text class="title-sm" x="358" y="310">Connection × C/T + Workload（线程私有状态）</text>
+              <text class="sub" x="358" y="330">idle_ring_ O(1) 空闲队列 + earliest_check_ 懒扫描 + 复用 frame_heads_</text>
+              <text class="sub" x="358" y="349">Workload：编译 ≤64 MiB 帧；无占位符零拷贝，有占位符 64 位种子原地替换</text>
+              <text class="sub" x="358" y="368">回复：单一 O(1) consumeReply 流式消费（含大数组），顶层 - 计 reply_errors</text>
+            </g>
+
+            <!-- Targets Column -->
+            <g id="bench-targets">
+              <a href="#overview" aria-label="返回 redis_proxy 总图">
+                <rect class="shape focus-box" x="906" y="192" width="236" height="88" rx="7"/>
+                <text class="title" x="922" y="220">redis_proxy ↗</text>
+                <text class="sub" x="922" y="242">经代理压测目标</text>
+                <text class="mono-sub" x="922" y="262">--server proxy_ip:port</text>
+              </a>
+
+              <rect class="shape async-box" x="906" y="302" width="236" height="86" rx="7"/>
+              <text class="title" x="922" y="330">Redis 单实例</text>
+              <text class="sub" x="922" y="351">同机直连基线对照</text>
+              <text class="mono-sub" x="922" y="370">核对 INFO commandstats</text>
+            </g>
+          </svg>
+        </div>
+        <figcaption><span class="fignum">图 6</span><code>proxy-benchmark</code> 内部并发架构。每条连接独占 RAII 非阻塞 fd 与 FIFO 时间戳队列；最老请求超时、协议错或断连时立即关连，已到期项计 <code>timeouts</code>，其余在途项计 <code>disconnected</code>，100 ms 后重连只发新请求。</figcaption>
+      </figure>
+
+      <div class="links">
+        <a href="proxy-benchmark/main.cpp">main.cpp</a>
+        <a href="proxy-benchmark/worker.cpp">worker.cpp</a>
+        <a href="proxy-benchmark/connection.cpp">connection.cpp</a>
+        <a href="proxy-benchmark/workload.cpp">workload.cpp</a>
+        <a href="proxy-benchmark/metrics.cpp">metrics.cpp</a>
+        <a href="DECISIONS.md#d009-工作线程从共享原子令牌桶按需领取额度">共享令牌桶 D009</a>
+        <a href="DECISIONS.md#d012-压测客户端统一为---cmd-模板与单一流式回复解析">统一 --cmd D012</a>
+        <a href="DECISIONS.md#d014-压测端全平台去-libco-解耦纳秒指标与代理核心单轨化简化">去 libco 与纳秒指标 D014</a>
+        <a href="README.md#固定-qps-压测">命令行与输出契约</a>
+      </div>
     </section>
-    <footer><div class="links"><a href="AGENTS.md">仓库开发约定</a><a href="README.md">运行、配置与验证契约</a><a href="tests/integration_proxy_test.cpp">真实 Redis 集成用例</a><a href="#overview">返回总图 ↑</a></div></footer>
+
+    <!-- ==================== 7. 运行时依赖边界、构建矩阵与形式化验证 ==================== -->
+    <section class="section" id="deps" aria-labelledby="deps-title">
+      <div class="section-head">
+        <h2 id="deps-title">运行时依赖清单、构建边界与验证覆盖范围</h2>
+        <span class="section-kicker">Runtime Dependencies &amp; Verification</span>
+      </div>
+      <p class="intro">
+        下表完整列出仓库中两个可执行程序（<code>redis_proxy</code> 与 <code>proxy-benchmark</code>）的全部运行时外部依赖、构建期依赖与平台差异，以及离线形式化验证的覆盖范围与已知证据缺口。
+      </p>
+
+      <div class="table-wrap" aria-label="运行时与构建期依赖完整清单">
+        <table>
+          <thead>
+            <tr>
+              <th>依赖组件</th>
+              <th>归属进程 / 目标</th>
+              <th>协议 / 用途</th>
+              <th>启用条件</th>
+              <th>故障或缺失影响</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>外部 Redis 单实例</strong></td>
+              <td><code>redis_proxy</code> / <code>proxy-benchmark</code></td>
+              <td>IPv4 明文 TCP / RESP2 键值读写</td>
+              <td>必需（<code>--redis</code> / <code>--server</code>）</td>
+              <td>已就绪通道断开时转 <code>kClosing</code> 中止在途会话并 100 ms 后台重连；建连期不可达则在 <code>kConnecting</code> 直接 100 ms 重试、新提交因无健康通道中止；压测端记 <code>timeouts</code>/<code>disconnected</code>。</td>
+            </tr>
+            <tr>
+              <td><strong><code>thirdparty/libco</code></strong></td>
+              <td>仅 <code>redis_proxy_core</code>（Worker 线程）</td>
+              <td>协作式协程调度、持久 <code>FdWatcher</code>、<code>CoCond</code>、ARM64 汇编 <code>coctx_swap</code></td>
+              <td>代理核心默认链接；<code>ProxyServer</code> 主线程与 <code>proxy-benchmark</code> 均不使用</td>
+              <td>锁定子模块；禁止擅自改动。</td>
+            </tr>
+            <tr>
+              <td><strong><code>thirdparty/cpp_util/conn_util</code></strong></td>
+              <td><code>redis_proxy_core</code> 与 <code>proxy-benchmark</code></td>
+              <td><code>Endpoint</code>、套接字工具、<code>FdNotifier</code>（主线程与 Worker / 非 Apple 压测控制通知）、<code>Status</code></td>
+              <td>全平台默认静态链接</td>
+              <td><code>FdNotifier</code> 初始化失败将导致 <code>ProxyServer::run</code> 或压测 Worker 启动失败退出。</td>
+            </tr>
+            <tr>
+              <td><strong><code>thirdparty/cpp_util/redis</code></strong></td>
+              <td>仅 <code>redis_proxy_core</code>（<code>src/client_session.cpp</code>）</td>
+              <td><code>redis::PackError</code> 编码本地拒绝与协议错误帧</td>
+              <td>仅代理核心头文件依赖；<code>proxy-benchmark</code> 已零依赖</td>
+              <td>编译期接口依赖。</td>
+            </tr>
+            <tr>
+              <td><strong><code>thirdparty/jemalloc</code></strong></td>
+              <td><code>redis_proxy</code> 与 <code>proxy-benchmark</code>（可选）</td>
+              <td>进程内存分配器</td>
+              <td><code>REDIS_PROXY_USE_JEMALLOC=ON</code>（默认开启；Sanitizer 模式强制关闭）</td>
+              <td>关闭时退回系统默认分配器，功能完全一致。</td>
+            </tr>
+            <tr>
+              <td><strong>OS 事件与系统库接口</strong></td>
+              <td>按进程与平台区分</td>
+              <td><code>ProxyServer</code> 主线程全平台用 POSIX <code>::poll</code>；<code>Worker</code>/<code>libco</code> 在 macOS/FreeBSD 用 <code>kqueue</code>（macOS 附带自适应 <code>nanosleep</code>）、Linux 用 <code>epoll</code>；<code>proxy-benchmark</code> 在 macOS 用 <code>kevent64</code> + <code>QOS_CLASS_USER_INTERACTIVE</code> + 自适应 <code>nanosleep</code>，非 Apple 用 <code>::poll</code>；<code>CoSocket</code> 调 <code>dlsym(RTLD_NEXT)</code>（非 Apple 链接 <code>dl</code>）；双目标全平台链接 <code>pthread</code></td>
+              <td>编译期 <code>#ifdef __APPLE__</code> 与 <code>RTLD_NEXT</code>；压测器开放 <code>--no-coalesce</code>（macOS）与跨平台 <code>--busy-poll-us</code></td>
+              <td>非 Apple 平台关闭 <code>nanosleep</code> 批合并；Linux 宿主机高并发压测尚未实测（已在 Linux Docker GCC 14.2 / Clang 19 验证构建、零 <code>libco</code> 符号与 CLI 回归）。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="notes">
+        <div class="note-card">
+          <h3>离线形式化验证（formal/）</h3>
+          <p>零生产入侵的轻量 TLA+ 状态机模型（<code>ProxySessionChannel.tla</code>，<code>make verify-formal</code>）在 3 组有限配置下穷举验证 8 条安全性不变式（严格 FIFO、单通道亲和、<code>queued_commands_</code> 守恒、线序对齐、D011 互斥与 <code>client_out_bytes_</code> 守恒、退出无悬空指针、<code>drain</code> 不丢回复、无空闲误杀超时）与 2 条活性属性，并配 4 组变异负例（<code>make verify-formal-mutate</code>）。</p>
+        </div>
+        <div class="note-card">
+          <h3>明确的非目标与架构边界</h3>
+          <p>不支持集群/分片/主从/哨兵、TLS、认证/ACL、RESP3、事务、Pub/Sub、Lua 脚本、阻塞与管理命令；代理侧不持久化键值数据，也不自动重放故障在途批次。</p>
+        </div>
+        <div class="note-card">
+          <h3>验证范围与证据缺口</h3>
+          <p>TLA+ 仅覆盖有限状态空间内的协程协议，不覆盖 OS 内核 TCP 行为或 <code>libco</code> 汇编切换（由 <code>make test</code>、ASan/UBSan/TSan 与 <code>redis_unit_tests</code> 覆盖）；macOS 自适应批合并策略未在 Linux 宿主机进行高负载性能实测。</p>
+        </div>
+      </div>
+
+      <div class="links">
+        <a href="CMakeLists.txt">CMakeLists.txt</a>
+        <a href="proxy-benchmark/CMakeLists.txt">proxy-benchmark/CMakeLists.txt</a>
+        <a href="Makefile">Makefile</a>
+        <a href="formal/README.md">formal/README.md</a>
+        <a href="formal/tla/ProxySessionChannel.tla">ProxySessionChannel.tla</a>
+        <a href="DECISIONS.md#d013-仅在协程状态机层保留轻量-tla-形式化验证">形式化验证 D013</a>
+        <a href="tests/integration_proxy_test.cpp">真实 Redis 集成测试</a>
+      </div>
+    </section>
+
+    <footer>
+      <div>基于当前仓库代码与决策记录（D001–D014）生成 · 零外网依赖单文件 HTML</div>
+      <div class="links" style="margin-top: 0;">
+        <a href="AGENTS.md">AGENTS.md</a>
+        <a href="README.md">README.md</a>
+        <a href="DECISIONS.md">DECISIONS.md</a>
+        <a href="#overview">返回总图 ↑</a>
+      </div>
+    </footer>
   </main>
+
   <script>
-    const links = Array.from(document.querySelectorAll('nav a'));
-    const sections = links.map(link => document.querySelector(link.hash));
-    function updateNavigation() {
-      let current = 0;
-      sections.forEach((section, index) => {
-        if (section.getBoundingClientRect().top <= 100) current = index;
-      });
-      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
-        current = links.length - 1;
+    (function () {
+      // 1. Scrollspy for sticky navigation
+      const navLinks = Array.from(document.querySelectorAll('nav a'));
+      const sections = navLinks.map((link) => document.querySelector(link.getAttribute('href')));
+      function updateNavigation() {
+        let current = 0;
+        sections.forEach((section, index) => {
+          if (section && section.getBoundingClientRect().top <= 120) current = index;
+        });
+        if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
+          current = navLinks.length - 1;
+        }
+        navLinks.forEach((link, index) => {
+          if (index === current) link.setAttribute('aria-current', 'location');
+          else link.removeAttribute('aria-current');
+        });
       }
-      links.forEach((link, index) => {
-        if (index === current) link.setAttribute('aria-current', 'location');
-        else link.removeAttribute('aria-current');
+      window.addEventListener('scroll', updateNavigation, { passive: true });
+      window.addEventListener('resize', updateNavigation);
+      updateNavigation();
+
+      // 2. Interactive scenario trace highlighter on overview SVG
+      const overviewSvg = document.getElementById('svg-overview');
+      const traceButtons = Array.from(document.querySelectorAll('.trace-btn'));
+      const traceItems = Array.from(overviewSvg.querySelectorAll('[data-trace-item]'));
+      const captionEl = document.getElementById('trace-caption');
+      const captions = {
+        all: '<strong>全部视图：</strong>展示 5 层职责边界、Worker 线程独占范围、核心数据流与全部旁路故障面。使用上方按钮可按场景聚焦路径。',
+        main: '<strong>① 正常流水线主链路：</strong>ProxyServer 轮询移交 fd → Worker 创建 ClientSession → CommandRules 只读放行 → BackendPool 选路并经 D008 writev 发往 Redis → 回复按序回写（空闲直走 D011 快路径）。',
+        reject: '<strong>② 本地拒绝保序旁路：</strong>命令未通过只读白名单校验时绝不转发 Redis；读协程<strong>阻塞等待</strong>同连接前序 pending_replies_ 归零，再将本地 -ERR 排入输出队列并继续解析后续命令。',
+        fault: '<strong>③ 后端故障与重连面：</strong>通道读写错、坏回复或在途超时立即切 kClosing，清空双队列并中止受影响会话（<strong>严禁自动重放</strong>），双协程退出后 100 ms 后台重连仅服务后续新提交；会话退出经异步队列交 Worker 销毁。',
+        bench: '<strong>④ 压测对比链路：</strong>独立进程 proxy-benchmark（零 libco / 零 redis_resp）既可作为客户端经代理压测，也可绕过代理直连 Redis 做同机基线对照，并核对 Redis INFO commandstats。'
+      };
+      function applyTrace(mode) {
+        traceButtons.forEach((btn) => {
+          btn.setAttribute('aria-pressed', btn.dataset.trace === mode ? 'true' : 'false');
+        });
+        if (mode === 'all') {
+          overviewSvg.classList.remove('trace-active');
+          traceItems.forEach((item) => item.classList.remove('dim'));
+        } else {
+          overviewSvg.classList.add('trace-active');
+          traceItems.forEach((item) => {
+            const list = (item.getAttribute('data-traces') || '').split(/\s+/);
+            item.classList.toggle('dim', !list.includes(mode));
+          });
+        }
+        captionEl.innerHTML = captions[mode] || captions.all;
+      }
+      traceButtons.forEach((btn) => {
+        btn.addEventListener('click', () => applyTrace(btn.dataset.trace));
       });
-    }
-    window.addEventListener('scroll', updateNavigation, { passive: true });
-    window.addEventListener('resize', updateNavigation);
-    updateNavigation();
+
+      // 3. Light / Dark / Auto theme toggle
+      const themeBtn = document.getElementById('theme-toggle');
+      const root = document.documentElement;
+      const modes = ['auto', 'light', 'dark'];
+      const labels = { auto: '主题：自动', light: '主题：浅色', dark: '主题：深色' };
+      let modeIdx = 0;
+      function applyTheme(mode) {
+        if (mode === 'auto') root.removeAttribute('data-theme');
+        else root.setAttribute('data-theme', mode);
+        themeBtn.textContent = labels[mode];
+      }
+      themeBtn.addEventListener('click', () => {
+        modeIdx = (modeIdx + 1) % modes.length;
+        applyTheme(modes[modeIdx]);
+      });
+    })();
   </script>
 </body>
 </html>
